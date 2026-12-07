@@ -58,7 +58,7 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = fa
     mats.brick = new THREE.MeshPhongMaterial({map:brick, bumpMap:brick, bumpScale:.008, shininess:7, specular:0x171717, vertexColors:true});
     oldBrick.dispose();
     (mats.plaster as THREE.MeshPhongMaterial).bumpScale = .005;
-    applyWallWeather(mats.plaster, 'plaster'); applyWallWeather(mats.brick, 'brick');
+    applyWallWeather(mats.plaster as THREE.MeshPhongMaterial, 'plaster'); applyWallWeather(mats.brick as THREE.MeshPhongMaterial, 'brick');
     mats.foliage = new THREE.MeshLambertMaterial({map:foliageTexture(), vertexColors:true, side:THREE.DoubleSide, alphaTest:.52});
   }
   const B = new Batcher(mats, spatial);

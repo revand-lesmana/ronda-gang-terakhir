@@ -10,6 +10,7 @@ import { Ambient } from './ambient';
 import { pointAt, ROUTE_LEN, projectRoute, CIRCLES } from './map';
 import { createContactShadows, configureLampGlow, AdaptiveResolution, renderBounds } from './cinematic';
 import { createWeatherSky } from './weathering';
+import { DetailLOD } from './architecture';
 
 async function bootstrap() {
 const startButton = document.getElementById('startBtn') as HTMLButtonElement;
@@ -18,9 +19,10 @@ const params = new URLSearchParams(location.search);
 const classic = params.get('visual') === 'classic';
 const weather = !classic && params.get('material') !== 'classic';
 const spatial = weather && params.get('spatial') !== '0';
+const upgrade = weather && params.get('assets') !== 'classic';
 const adaptiveEnabled = !classic && params.get('adaptive') !== '0';
-const models = await loadModels();
-const modelStatus = `GLB ${Object.keys(models).length}/${MODEL_IDS.length}`;
+const models = await loadModels(upgrade);
+const modelStatus = `GLB ${Object.keys(models).length}/${MODEL_IDS.length}${upgrade ? (models.scooter?.userData.assetVersion === 3 ? ' | motor v3' : ' | motor fallback') : ''}`;
 const $ = (id: string) => document.getElementById(id)!;
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
@@ -63,17 +65,18 @@ flash.shadow.normalBias = 0.025;
 // Optional deterministic scenery for comparisons; default random behaviour remains intact.
 const seedText = new URLSearchParams(location.search).get('worldSeed');
 function buildScenery() {
-  if (seedText === null || !Number.isFinite(Number(seedText))) return buildWorld(scene, models, weather, spatial);
+  if (seedText === null || !Number.isFinite(Number(seedText))) return buildWorld(scene, models, weather, spatial, upgrade);
   const original = Math.random;
   let state = Number(seedText) >>> 0;
   Math.random = () => { state = (Math.imul(1664525, state) + 1013904223) >>> 0; return state / 4294967296; };
-  try { return buildWorld(scene, models, weather, spatial); } finally { Math.random = original; }
+  try { return buildWorld(scene, models, weather, spatial, upgrade); } finally { Math.random = original; }
 }
 const refs = buildScenery();
 // Capture static obstacles before Anomalies registers its dynamic colliders.
 const contacts = classic ? null : createContactShadows(scene, CIRCLES.filter(c => c.on !== false));
 if (!classic) configureLampGlow(refs.lamps);
-const pbr = new PbrController(scene, weather);
+const pbr = new PbrController(scene, weather, upgrade);
+const detailLOD = new DetailLOD(scene, upgrade && spatial && params.get('lod') !== '0');
 const sky = weather ? createWeatherSky(scene) : null;
 const stars = scene.getObjectByName('stars') as THREE.Points;
 const starStrength = weather ? .36 : 1;
@@ -84,7 +87,7 @@ scene.traverse((o) => {
   if (!(o instanceof THREE.Mesh)) return;
   o.receiveShadow = o.name === 'ground' || o.name.startsWith('batch_');
   const solid = ['batch_plaster', 'batch_plasterDamp', 'batch_brick', 'batch_roof', 'batch_wood', 'batch_woodPainted', 'batch_plain', 'batch_model'];
-  o.castShadow = solid.includes(o.name) || (classic && o.name === 'batch_leaf');
+  o.castShadow = !o.userData.lodDetail && (solid.includes(o.name) || ['batch_vehiclePaint','batch_vehicleRubber','batch_vehicleMetal','batch_vehicleSeat'].includes(o.name) || (classic && o.name === 'batch_leaf'));
 });
 const anomalies = new Anomalies(scene, refs);
 const player = new Player(camera);
@@ -273,6 +276,7 @@ function frame(now: number) {
     if (paused) player.update(0);
     if (contacts) contacts.updateCat(ambient.catPos, dawn);
     sky?.follow(camera.position);
+    detailLOD.update(camera.position, quality, now);
     // Avoid flashlight shadow passes while paused or when the flashlight is off.
     if (!classic) renderer.shadowMap.autoUpdate = !paused && flash.visible;
     renderer.render(scene, camera);
@@ -294,7 +298,7 @@ function frame(now: number) {
   if (showPerf && now - perfStart >= 1000) {
     const fps = Math.round(rendered * 1000 / (now - perfStart));
     const info = renderer.info.render;
-    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : weather ? 'v0.6 weathered' : 'v0.5 cinematic'} | ${scale.ratio.toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}`;
+    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : upgrade ? 'v0.7 assets' : weather ? 'v0.6 weathered' : 'v0.5 cinematic'} | ${scale.ratio.toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}${upgrade ? ` | detail LOD ${detailLOD.visible}/${detailLOD.total}` : ''}`;
     perfStart = now; rendered = 0;
   }
   requestAnimationFrame(frame);
@@ -304,7 +308,7 @@ requestAnimationFrame(frame);
 // Test hooks: drive the player physically along the road (no teleporting).
 (window as any).__ronda = {
   game, player, anomalies, ambient, refs, ROUTE_LEN,
-  visualStats: () => ({ classic, weather, spatial, quality, ratio: scale.ratio, adaptive: adaptiveEnabled, contacts: contacts?.count ?? 0 }),
+  visualStats: () => ({ classic, weather, spatial, upgrade, lod: detailLOD.visible, quality, ratio: scale.ratio, adaptive: adaptiveEnabled, contacts: contacts?.count ?? 0 }),
   /** walk to arc length `s` along the loop, physically, simulating dt steps */
   walkTo(targetS: number, maxSteps = 20000) {
     const dt = 1 / 60;

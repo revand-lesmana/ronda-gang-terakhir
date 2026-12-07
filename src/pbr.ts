@@ -77,7 +77,7 @@ async function groundMaps(id: string): Promise<GroundMaps> {
   return {base:values[0],rough:values[1]};
 }
 
-function groundMaterial(fallback: THREE.MeshPhongMaterial, textures: GroundMaps[], weather: boolean) {
+function groundMaterial(fallback: THREE.MeshPhongMaterial, textures: GroundMaps[], weather: boolean, upgrade: boolean) {
   const [dry, damp, paving] = textures;
   const mask = createGroundMask();
   const m = new THREE.MeshStandardMaterial({map: fallback.map, roughness: .95, metalness: 0});
@@ -97,21 +97,21 @@ function groundMaterial(fallback: THREE.MeshPhongMaterial, textures: GroundMaps[
       vec2 rondaWeights = texture2D(rondaMask, rondaUV).rg;
       float rondaDampWeight = rondaWet(rondaUV);
       ${weather ? `float rondaPatch = smoothstep(.69,.87,.5+.23*sin(rondaMetres.x*1.71+rondaMetres.y*.62)+.18*sin(rondaMetres.y*2.2-rondaMetres.x*.43)+.09*sin(rondaMetres.x*4.1+rondaMetres.y*3.9));
-      rondaDampWeight = max(rondaDampWeight*.72,rondaPatch);` : ''}
+      rondaDampWeight = max(rondaDampWeight*${upgrade ? '.48' : '.72'},rondaPatch*${upgrade ? '.62' : '1.'});` : ''}
       vec3 rondaRoad = mix(texture2D(rondaDry,rondaMetres/2.).rgb, texture2D(rondaDamp,rondaMetres/2.).rgb, rondaDampWeight);
       vec3 rondaPlaza = texture2D(rondaPaving,rondaMetres/1.6).rgb;
-      diffuseColor.rgb = mix(diffuseColor.rgb, mix(rondaRoad,rondaRoad*diffuseColor.rgb*4.,.18), rondaWeights.r*.83);
+      diffuseColor.rgb = mix(diffuseColor.rgb, mix(rondaRoad,rondaRoad*diffuseColor.rgb*4.,${upgrade ? '.06' : '.18'}), rondaWeights.r*.83);
       diffuseColor.rgb = mix(diffuseColor.rgb,rondaPlaza,rondaWeights.g*.83);
       ${weather ? `float rondaMacro = .88+.12*sin(rondaMetres.x*.9+rondaMetres.y*.31)*sin(rondaMetres.y*.73);
-      diffuseColor.rgb *= mix(1.,rondaMacro*(1.-.23*rondaPatch),rondaWeights.r);` : ''}
+      diffuseColor.rgb *= mix(1.,rondaMacro*(1.-${upgrade ? '.065' : '.23'}*rondaPatch),rondaWeights.r);` : ''}
     `).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
       float rondaRoadR = mix(texture2D(rondaDryR,rondaMetres/2.).g, texture2D(rondaDampR,rondaMetres/2.).g,rondaDampWeight);
       roughnessFactor = mix(roughnessFactor,rondaRoadR,rondaWeights.r);
       roughnessFactor = mix(roughnessFactor,texture2D(rondaPavingR,rondaMetres/1.6).g,rondaWeights.g);
-      ${weather ? `roughnessFactor = mix(roughnessFactor,.22,rondaPatch*rondaWeights.r*.88);` : ''}
+      ${weather ? `roughnessFactor = mix(roughnessFactor,.${upgrade ? '34' : '22'},rondaPatch*rondaWeights.r*${upgrade ? '.75' : '.88'});` : ''}
     `);
   };
-  m.customProgramCacheKey = () => weather ? 'ronda-ground-weather-v06' : 'ronda-ground-mask-v02';
+  m.customProgramCacheKey = () => upgrade ? 'ronda-ground-weather-v07' : weather ? 'ronda-ground-weather-v06' : 'ronda-ground-mask-v02';
   return m;
 }
 
@@ -123,7 +123,7 @@ export class PbrController {
   private failures: string[] = [];
   private pending = 0;
   private shared = new Map<string, Promise<THREE.Material>>();
-  constructor(scene: THREE.Scene, private weather = false) {
+  constructor(scene: THREE.Scene, private weather = false, private upgrade = false) {
     scene.traverse(o => {
       if (!(o instanceof THREE.Mesh) || Array.isArray(o.material)) return;
       const key = o.name.replace(/^batch_/, '');
@@ -158,7 +158,7 @@ export class PbrController {
           for (const r of results) if (r.status === 'fulfilled') { r.value.base.dispose(); r.value.rough.dispose(); }
           throw new Error('Incomplete road/plaza texture sets');
         }
-        s.next = groundMaterial(s.old as THREE.MeshPhongMaterial, results.map(r => (r as PromiseFulfilledResult<GroundMaps>).value), this.weather);
+        s.next = groundMaterial(s.old as THREE.MeshPhongMaterial, results.map(r => (r as PromiseFulfilledResult<GroundMaps>).value), this.weather, this.upgrade);
       } else {
         let shared = this.shared.get(key);
         if (!shared) {

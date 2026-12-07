@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { WorldRefs } from './world';
 import { curtainTexture } from './textures';
 import { PLAZA, CIRCLES, RECTS } from './map';
+import { catTorso, catCoatTexture } from './architecture';
 
 /* ------------------------------------------------------------------ */
 /* Flickering streetlights                                             */
@@ -68,7 +69,9 @@ function buildCurtains(spots: WorldRefs['curtainSpots']) {
 /* ------------------------------------------------------------------ */
 function buildCat() {
   const root = new THREE.Group();
-  const coat = new URLSearchParams(location.search).get('catCoat');
+  const params = new URLSearchParams(location.search);
+  const coat = params.get('catCoat');
+  const upgrade = params.get('assets') !== 'classic' && params.get('material') !== 'classic' && params.get('visual') !== 'classic' && !params.has('legacyModels');
   const classic = new URLSearchParams(location.search).has('legacyModels');
   const ginger = new THREE.MeshLambertMaterial({ color: coat === 'black' ? 0x303235 : coat === 'gray' ? 0x7b7975 : 0xc8742c });
   const white = new THREE.MeshLambertMaterial({ color: coat === 'black' ? 0x45464a : 0xe8e2d4 });
@@ -76,12 +79,13 @@ function buildCat() {
   const dark = new THREE.MeshLambertMaterial({ color: 0x1a1410 });
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0x9dff6a });
   const body = new THREE.Group(); root.add(body);
-  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 8), ginger);
-  torso.scale.set(1.15, 1.0, 2.1); torso.position.y = 0.19; body.add(torso);
+  const torso = upgrade ? new THREE.Mesh(catTorso(), new THREE.MeshStandardMaterial({map:catCoatTexture(coat),roughness:.96})) : new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 8), ginger);
+  if (!upgrade) { torso.scale.set(1.15, 1.0, 2.1); torso.position.y = .19; }
+  body.add(torso);
   const belly = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 6), white);
-  belly.scale.set(1, 0.8, 1.8); belly.position.set(0, 0.17, 0.02); body.add(belly);
-  const head = new THREE.Group(); head.position.set(0, 0.29, 0.2); body.add(head);
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), ginger); skull.scale.set(1.05, 0.9, 0.95); head.add(skull);
+  belly.scale.set(upgrade?.78:1, upgrade?.55:.8, 1.8); belly.position.set(0, upgrade?.145:.17, 0.02); body.add(belly);
+  const head = new THREE.Group(); head.position.set(0, upgrade?.285:.29, upgrade?.21:.2); body.add(head);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), ginger); skull.scale.set(upgrade?.89:1.05, upgrade?.80:.9, upgrade?.92:.95); head.add(skull);
   const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6), white); muzzle.position.set(0, -0.022, 0.06); muzzle.scale.set(1.2, 0.8, 0.9); head.add(muzzle);
   const nose = new THREE.Mesh(new THREE.SphereGeometry(0.009, 6, 4), new THREE.MeshLambertMaterial({ color: 0xd07878 })); nose.position.set(0, -0.008, 0.094); head.add(nose);
   for (const sx of [-1, 1]) {
@@ -107,25 +111,25 @@ function buildCat() {
       }
       const brow = detail(head,stripe,sx*.022,.047,.047,.008,.025,.009); brow.rotation.z=-sx*.22;
       // Curved bands on the flanks, thin enough to retain the torso silhouette.
-      if (coat !== 'black') for (let i=0;i<3;i++) {
+      if (!upgrade && coat !== 'black') for (let i=0;i<3;i++) {
         const band=detail(body,stripe,sx*.101,.214,-.09+i*.075,.012,.062,.016); band.rotation.x=-.23;
       }
     }
-    detail(body,ginger,0,.237,.145,.087,.09,.105);
+    if (!upgrade) detail(body,ginger,0,.237,.145,.087,.09,.105);
     detail(head,stripe,0,.058,.018,.009,.006,.031);
   }
   const legs: THREE.Group[] = [];
   for (const [lx, lz] of [[-0.05, 0.13], [0.05, 0.13], [-0.05, -0.13], [0.05, -0.13]]) {
     const pivot = new THREE.Group(); pivot.position.set(lx, 0.17, lz); body.add(pivot);
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.021, 0.17, 7), lz > 0 ? white : ginger); leg.position.y = -0.085; pivot.add(leg);
-    const paw = new THREE.Mesh(new THREE.SphereGeometry(0.026, 6, 4), white); paw.position.set(0, -0.165, 0.01); pivot.add(paw);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(upgrade?.021:.026, upgrade?.014:.021, 0.17, 8), lz > 0 ? white : ginger); leg.position.y = -0.085; pivot.add(leg);
+    const paw = new THREE.Mesh(new THREE.SphereGeometry(upgrade?.021:.026, 8, 5), white); paw.position.set(0, -0.165, 0.01); pivot.add(paw);
     legs.push(pivot);
   }
   const tail: THREE.Group[] = [];
   let parent: THREE.Object3D = body; let tp = new THREE.Vector3(0, 0.24, -0.2);
   for (let i = 0; i < 6; i++) {
     const seg = new THREE.Group(); seg.position.copy(tp); parent.add(seg);
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.06, 6), i === 5 ? white : ginger); m.rotation.x = Math.PI / 2; m.position.z = -0.03; seg.add(m);
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(upgrade?.017-i*.0017:.016, upgrade?.019-i*.0017:.018, 0.06, 8), i === 5 ? white : ginger); m.rotation.x = Math.PI / 2; m.position.z = -0.03; seg.add(m);
     if (!classic && i % 2 === 1 && i < 5 && coat !== 'black') {
       const band = new THREE.Mesh(new THREE.CylinderGeometry(.0185,.0185,.016,8),stripe);
       band.rotation.x=Math.PI/2; band.position.z=-.034; seg.add(band);

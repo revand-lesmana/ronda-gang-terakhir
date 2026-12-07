@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /** Collects static geometry per material and merges it into a handful of draw calls. */
 export class Batcher {
-  private groups = new Map<string, { materialKey: string; geos: THREE.BufferGeometry[] }>();
+  private groups = new Map<string, { materialKey: string; geos: THREE.BufferGeometry[]; detail: boolean }>();
   private tmpColor = new THREE.Color();
   private suppressed = false;
   withSuppressedGeometry(fn: () => void) {
@@ -12,7 +12,7 @@ export class Batcher {
   }
   constructor(private materials: Record<string, THREE.Material>, private spatial = false) {}
 
-  put(key: string, color: number, geo: THREE.BufferGeometry, m: THREE.Matrix4, preserveColor = false) {
+  put(key: string, color: number, geo: THREE.BufferGeometry, m: THREE.Matrix4, preserveColor = false, detail = false) {
     if (this.suppressed) { geo.dispose(); return; }
     let g = geo.index ? geo.toNonIndexed() : geo.clone();
     g.applyMatrix4(m);
@@ -29,18 +29,18 @@ export class Batcher {
     g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
     // Whole objects are assigned to cells by bounds center; never clip triangles.
     // Keep transparent decals global and partition heavy opaque groups only.
-    let groupKey = key;
-    if (this.spatial && ['plaster','plasterDamp','brick','roof','wood','woodPainted','plain','model','leaf','foliage'].includes(key)) {
+    let groupKey = key + (detail ? ':detail' : '');
+    if (this.spatial && (detail || ['plaster','plasterDamp','brick','roof','wood','woodPainted','plain','model','leaf','foliage','vehiclePaint','vehicleRubber','vehicleSeat','vehicleMetal','vehicleLens','drain','archTrim'].includes(key))) {
       g.computeBoundingBox(); const b = g.boundingBox!;
-      const cell = 28;
+      const cell = detail ? 16 : 28;
       groupKey += ':' + Math.floor((b.min.x+b.max.x)*.5/cell) + ':' + Math.floor((b.min.z+b.max.z)*.5/cell);
     }
-    if (!this.groups.has(groupKey)) this.groups.set(groupKey, {materialKey:key,geos:[]});
+    if (!this.groups.has(groupKey)) this.groups.set(groupKey, {materialKey:key,geos:[],detail});
     this.groups.get(groupKey)!.geos.push(g);
   }
 
   build(scene: THREE.Object3D) {
-    for (const {materialKey:key, geos} of this.groups.values()) {
+    for (const {materialKey:key, geos, detail} of this.groups.values()) {
       const merged = mergeGeometries(geos, false);
       for (const g of geos) g.dispose();
       if (!merged) continue;
@@ -48,6 +48,7 @@ export class Batcher {
       const mesh = new THREE.Mesh(merged, this.materials[key]);
       mesh.matrixAutoUpdate = false;
       mesh.name = 'batch_' + key;
+      mesh.userData.lodDetail = detail;
       scene.add(mesh);
     }
     this.groups.clear();

@@ -35,6 +35,7 @@ jobs:
           test -s dist/index.html
           test -s dist/assets/props/misc/pocong.glb
           test -s dist/assets/models/phase3/pos_ronda.glb
+          test -s dist/assets/models/phase7/scooter.glb
           test -s dist/assets/materials/ENV-001_asphalt_dry/basecolor.webp
           diff -qr assets dist/assets
           touch dist/.nojekyll

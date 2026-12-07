@@ -29,7 +29,7 @@ function tex(c: HTMLCanvasElement, repeat = true, srgb = true) {
 
 // Ground: one big painted texture covering the whole neighbourhood.
 export const GROUND = { minX: -48, maxX: 58, minZ: -28, maxZ: 78 };
-export function groundTexture(): THREE.Texture {
+export function groundTexture(upgrade = false): THREE.Texture {
   const S = 2048;
   const { c, g } = canvas(S, S);
   const W = GROUND.maxX - GROUND.minX, H = GROUND.maxZ - GROUND.minZ;
@@ -84,7 +84,7 @@ export function groundTexture(): THREE.Texture {
   // puddles
   for (let i = 0; i < 40; i++) {
     const p = ROUTE[Math.floor(Math.random() * (ROUTE.length - 1))];
-    g.fillStyle = 'rgba(15,18,24,0.55)';
+    g.fillStyle = upgrade ? 'rgba(40,43,48,0.16)' : 'rgba(15,18,24,0.55)';
     g.beginPath(); g.ellipse(X(p.x + rnd(-6, 6)), Z(p.z + rnd(-6, 6)), rnd(6, 20), rnd(4, 12), rnd(0, 3), 0, 7); g.fill();
   }
   addNoise(g, S, S, 22);

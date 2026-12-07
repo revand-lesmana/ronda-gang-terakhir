@@ -7,7 +7,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test:visual": "node --experimental-strip-types --test tests/adaptive.test.mjs"
+    "test:visual": "node --experimental-strip-types --test tests/*.test.mjs"
   },
   "dependencies": {
     "three": "0.185.1"
@@ -17,5 +17,5 @@
     "typescript": "^5.9.2",
     "vite": "^7.1.5"
   },
-  "version": "0.6.0"
+  "version": "0.7.0"
 }

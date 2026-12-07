@@ -4,6 +4,7 @@ import * as T from './textures';
 import { putModel, replaceModel, type Models } from './models';
 import { applyWallWeather, weatheredBrick, foliageTexture, canopyCards } from './weathering';
 import { porchProp, scooterDetails } from './kampungProps';
+import { wallDetails, houseDetails, roadsideDrain } from './architecture';
 import { ROUTE, SPURS, PLAZA, ROAD_HALF, ROADBLOCK_INSET, pointAt, projectRoute, roadDist, inPlaza, CIRCLES, RECTS, V2 } from './map';
 
 const R = (a: number, b: number) => a + Math.random() * (b - a);
@@ -34,7 +35,7 @@ function inHouse(x: number, z: number, pad = 0) {
   return false;
 }
 
-export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = false, spatial = false): WorldRefs {
+export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = false, spatial = false, upgrade = false): WorldRefs {
   // Textured masonry and wood react to the flashlight with subtle surface relief.
   const surface = (map: THREE.Texture, bumpScale: number, shininess: number) => new THREE.MeshPhongMaterial({
     map, bumpMap: map, bumpScale, vertexColors: true, shininess, specular: 0x181818,
@@ -61,6 +62,11 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = fa
     applyWallWeather(mats.plaster as THREE.MeshPhongMaterial, 'plaster'); applyWallWeather(mats.brick as THREE.MeshPhongMaterial, 'brick');
     mats.foliage = new THREE.MeshLambertMaterial({map:foliageTexture(), vertexColors:true, side:THREE.DoubleSide, alphaTest:.52});
   }
+  if (upgrade) {
+    const standard=(roughness:number,metalness=0)=>new THREE.MeshStandardMaterial({vertexColors:true,roughness,metalness,side:THREE.DoubleSide});
+    mats.vehiclePaint=standard(.34,.12); mats.vehicleRubber=standard(.92); mats.vehicleSeat=standard(.86); mats.vehicleMetal=standard(.45,.5); mats.vehicleLens=standard(.24,.04);
+    mats.drain=standard(.94); mats.archTrim=standard(.83);
+  }
   const B = new Batcher(mats, spatial);
   const curtainSpots: Anchor[] = [];
   const porchPropsEnabled = !new URLSearchParams(location.search).has('legacyModels');
@@ -70,7 +76,7 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = fa
 
   // ---------- ground ----------
   const G = T.GROUND;
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(G.maxX - G.minX, G.maxZ - G.minZ), new THREE.MeshPhongMaterial({ map: T.groundTexture(), shininess: 10, specular: 0x171717 }));
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(G.maxX - G.minX, G.maxZ - G.minZ), new THREE.MeshPhongMaterial({ map: T.groundTexture(upgrade), shininess: 10, specular: 0x171717 }));
   ground.name = 'ground';
   ground.rotation.x = -Math.PI / 2;
   ground.position.set((G.minX + G.maxX) / 2, 0, (G.minZ + G.maxZ) / 2);
@@ -136,6 +142,7 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = fa
     if (Math.random() < 0.2) cyl('plain', 0xe07a20, 0.5, 0.5, 1.0, mat(base, R(-w / 4, w / 4), h + rise + 0.3, -d / 4), 12);
     if (opts.decorated) {
       putModel(B, models, 'house_facade', mat(base, 0, 0, fz, 0, 0, 0, w/6, h/3, 1));
+      if (upgrade) houseDetails(B,base,w,h,d,doorX,style);
       // Only ordinary house porches, away from traversable roads and plaza. No RNG or collision changes.
       const px = (style % 2 ? -1 : 1) * (w / 2 - 0.55), pz = fz + 0.43;
       const pos = new THREE.Vector3(px, 0.16, pz).applyMatrix4(base);
@@ -226,13 +233,20 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = fa
     if (type === 'tall') {
       const hh = R(1.9, 2.4);
       box(Math.random() < 0.35 ? 'brick' : 'plaster', Math.random() < 0.5 ? 0xcfc8b8 : 0xb0b8a8, len, hh, 0.2, mat(m, 0, hh / 2, 0));
-      box('plain', 0x6a665e, len, 0.08, 0.28, mat(m, 0, hh + 0.04, 0));
+      if (upgrade && !zones.some(zn=>Math.hypot(x-zn.x,z-zn.z)<zn.r+1)) wallDetails(B,m,len,hh,nx,nz,x,z);
+      else box('plain', 0x6a665e, len, 0.08, 0.28, mat(m, 0, hh + 0.04, 0));
     } else {
       box('plaster', 0xd0ccc0, len, 0.55, 0.2, mat(m, 0, 0.275, 0));
       box('plain', 0x8a8478, 0.24, 1.4, 0.24, mat(m, -len / 2 + 0.12, 0.7, 0));
       box('plain', 0x2a2a2a, len, 0.04, 0.04, mat(m, 0, 1.3, 0));
       box('plain', 0x2a2a2a, len, 0.04, 0.04, mat(m, 0, 0.95, 0));
       for (let b = -len / 2 + 0.3; b < len / 2; b += 0.18) box('plain', 0x2a2a2a, 0.025, 0.75, 0.025, mat(m, b, 0.92, 0));
+    }
+    // Raised gutter rims over existing terrain, outside the traversable road.
+    // No new collider or change to the painted road mask.
+    if (upgrade && !zones.some(zn=>Math.hypot(x-zn.x,z-zn.z)<zn.r+1)) {
+      const dx=x-nx*.18,dz=z-nz*.18,tx=Math.cos(ry),tz=-Math.sin(ry),half=len*.46;
+      if ([0,-half,half].every(t=>roadDist(dx+tx*t,dz+tz*t)>ROAD_HALF+.045 && !inPlaza(dx+tx*t,dz+tz*t,.18))) roadsideDrain(B,mat(null,dx,0,dz,0,ry),len,Math.abs(Math.round(x*31+z*13)));
     }
   };
   const polys: V2[][] = [ROUTE, ...SPURS.map(s => [s[0], s[1]])];
@@ -350,7 +364,7 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = fa
   const parkedMotor = (x: number, z: number, ry: number) => {
     const transform = mat(null,x,0,z,0,ry,0,.95,1,.94);
     replaceModel(B,models,'scooter',transform,() => motor(B,x,z,ry));
-    if (models.scooter) scooterDetails(B, transform, motorIndex);
+    if (models.scooter && models.scooter.userData.assetVersion !== 3) scooterDetails(B, transform, motorIndex);
     motorIndex++;
   };
   for (const [x, z, a] of [[-7, -1.3, 0.2], [6.4, 5.2, 1.4], [19, -2.4, 0], [22.5, 37.0, 1.7], [-18.8, 52.5, 0.8], [-27.2, 38, 1.5]] as [number, number, number][]) {

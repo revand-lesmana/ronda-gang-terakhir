@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Batcher, boxGeo, mat } from './batch';
 import * as T from './textures';
 import { putModel, replaceModel, type Models } from './models';
+import { applyWallWeather, weatheredBrick, foliageTexture, canopyCards } from './weathering';
 import { porchProp, scooterDetails } from './kampungProps';
 import { ROUTE, SPURS, PLAZA, ROAD_HALF, ROADBLOCK_INSET, pointAt, projectRoute, roadDist, inPlaza, CIRCLES, RECTS, V2 } from './map';
 
@@ -33,7 +34,7 @@ function inHouse(x: number, z: number, pad = 0) {
   return false;
 }
 
-export function buildWorld(scene: THREE.Scene, models: Models = {}): WorldRefs {
+export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = false, spatial = false): WorldRefs {
   // Textured masonry and wood react to the flashlight with subtle surface relief.
   const surface = (map: THREE.Texture, bumpScale: number, shininess: number) => new THREE.MeshPhongMaterial({
     map, bumpMap: map, bumpScale, vertexColors: true, shininess, specular: 0x181818,
@@ -50,7 +51,17 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}): WorldRefs {
     glow: new THREE.MeshBasicMaterial({ vertexColors: true }),
   };
   mats.plasterDamp = mats.plaster; mats.woodPainted = mats.wood;
-  const B = new Batcher(mats);
+  // Generate the original textures first: preserve the original Math.random sequence.
+  if (weather) {
+    const oldBrick = mats.brick as THREE.MeshPhongMaterial;
+    const brick = weatheredBrick();
+    mats.brick = new THREE.MeshPhongMaterial({map:brick, bumpMap:brick, bumpScale:.008, shininess:7, specular:0x171717, vertexColors:true});
+    oldBrick.dispose();
+    (mats.plaster as THREE.MeshPhongMaterial).bumpScale = .005;
+    applyWallWeather(mats.plaster, 'plaster'); applyWallWeather(mats.brick, 'brick');
+    mats.foliage = new THREE.MeshLambertMaterial({map:foliageTexture(), vertexColors:true, side:THREE.DoubleSide, alphaTest:.52});
+  }
+  const B = new Batcher(mats, spatial);
   const curtainSpots: Anchor[] = [];
   const porchPropsEnabled = !new URLSearchParams(location.search).has('legacyModels');
   let porchPropCount = 0;
@@ -201,7 +212,7 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}): WorldRefs {
       const ry = Math.atan2(-nx, -nz);
       if (validHouse(cx, cz, ry, w, d)) buildHouse(cx, cz, ry, w, d, {decorated:true});
       else if (roadDist(gx, gz) > ROAD_HALF + 2 && !inPlaza(gx, gz, 2) && !inHouse(gx, gz, 2.6)) {
-        if (Math.random() < 0.6) replaceModel(B, models, 'banana_tree', mat(null,gx,0,gz), () => banana(B,gx,gz)); else replaceModel(B,models,'fruit_tree',mat(null,gx,0,gz),() => fruitTree(B,gx,gz));
+        if (Math.random() < 0.6) replaceModel(B, models, 'banana_tree', mat(null,gx,0,gz), () => banana(B,gx,gz)); else if (weather) fruitTree(B,gx,gz,true); else replaceModel(B,models,'fruit_tree',mat(null,gx,0,gz),() => fruitTree(B,gx,gz));
       }
     }
   }
@@ -289,7 +300,10 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}): WorldRefs {
   const treeA: Anchor = { x: treeX + toRoad.x * (brLen - 0.4), y: 3.35, z: treeZ + toRoad.y * (brLen - 0.4), ry: brAng };
   for (let i = 0; i < 9; i++) {
     const a = R(0, 6.28), r = R(0.5, 4);
-    B.put('leaf', pick([0x1d3a1a, 0x24441e, 0x183014]), new THREE.IcosahedronGeometry(R(2.2, 3.4), 1), mat(null, treeX + Math.cos(a) * r, R(6.5, 9), treeZ + Math.sin(a) * r, 0, 0, 0, 1, 0.7, 1));
+    const color = pick([0x1d3a1a, 0x24441e, 0x183014]), radius = R(2.2, 3.4), x = treeX + Math.cos(a) * r, y = R(6.5, 9), z = treeZ + Math.sin(a) * r;
+    // Keep the same random draws, original branch and anomaly anchor.
+    B.put('leaf', color, new THREE.IcosahedronGeometry(radius * (weather ? .73 : 1), 1), mat(null,x,y,z,0,0,0,1,.7,1));
+    if (weather) canopyCards(B,x,y,z,radius,20,i+101);
   }
   for (let i = 0; i < 26; i++) { const a = R(0, 6.28), r = R(1.5, 4.5); box('wood', 0x3a2e24, 0.04, 4, 0.04, mat(null, treeX + Math.cos(a) * r, 5, treeZ + Math.sin(a) * r)); }
 
@@ -426,9 +440,13 @@ function banana(B: Batcher, x: number, z: number) {
     B.put('leaf', 0x3a5a22, new THREE.PlaneGeometry(0.5, 2.0), mat(null, x + Math.cos(a) * 0.7, 2.75, z + Math.sin(a) * 0.7, -1.0, -a + Math.PI / 2, 0));
   }
 }
-function fruitTree(B: Batcher, x: number, z: number) {
+function fruitTree(B: Batcher, x: number, z: number, weather = false) {
   B.put('wood', 0x4a3a2a, new THREE.CylinderGeometry(0.15, 0.22, 3.5, 6), mat(null, x, 1.75, z));
-  for (let i = 0; i < 3; i++) B.put('leaf', 0x1e3a1a, new THREE.IcosahedronGeometry(R(1.4, 2), 0), mat(null, x + R(-0.8, 0.8), R(3.6, 4.6), z + R(-0.8, 0.8)));
+  for (let i = 0; i < 3; i++) {
+    const radius = R(1.4, 2), cx = x + R(-.8,.8), cy=R(3.6,4.6), cz=z+R(-.8,.8);
+    B.put('leaf',0x1e3a1a,new THREE.IcosahedronGeometry(radius*(weather?.70:1),weather?1:0),mat(null,cx,cy,cz));
+    if (weather) canopyCards(B,cx,cy,cz,radius,12,i+37);
+  }
 }
 export function chair(B: Batcher, x: number, z: number, ry: number, col: number) {
   const m = mat(null, x, 0, z, 0, ry);

@@ -9,12 +9,15 @@ import { Audio } from './audio';
 import { Ambient } from './ambient';
 import { pointAt, ROUTE_LEN, projectRoute, CIRCLES } from './map';
 import { createContactShadows, configureLampGlow, AdaptiveResolution, renderBounds } from './cinematic';
+import { createWeatherSky } from './weathering';
 
 async function bootstrap() {
 const startButton = document.getElementById('startBtn') as HTMLButtonElement;
 startButton.disabled = true;
 const params = new URLSearchParams(location.search);
 const classic = params.get('visual') === 'classic';
+const weather = !classic && params.get('material') !== 'classic';
+const spatial = weather && params.get('spatial') !== '0';
 const adaptiveEnabled = !classic && params.get('adaptive') !== '0';
 const models = await loadModels();
 const modelStatus = `GLB ${Object.keys(models).length}/${MODEL_IDS.length}`;
@@ -60,17 +63,22 @@ flash.shadow.normalBias = 0.025;
 // Optional deterministic scenery for comparisons; default random behaviour remains intact.
 const seedText = new URLSearchParams(location.search).get('worldSeed');
 function buildScenery() {
-  if (seedText === null || !Number.isFinite(Number(seedText))) return buildWorld(scene, models);
+  if (seedText === null || !Number.isFinite(Number(seedText))) return buildWorld(scene, models, weather, spatial);
   const original = Math.random;
   let state = Number(seedText) >>> 0;
   Math.random = () => { state = (Math.imul(1664525, state) + 1013904223) >>> 0; return state / 4294967296; };
-  try { return buildWorld(scene, models); } finally { Math.random = original; }
+  try { return buildWorld(scene, models, weather, spatial); } finally { Math.random = original; }
 }
 const refs = buildScenery();
 // Capture static obstacles before Anomalies registers its dynamic colliders.
 const contacts = classic ? null : createContactShadows(scene, CIRCLES.filter(c => c.on !== false));
 if (!classic) configureLampGlow(refs.lamps);
-const pbr = new PbrController(scene);
+const pbr = new PbrController(scene, weather);
+const sky = weather ? createWeatherSky(scene) : null;
+const stars = scene.getObjectByName('stars') as THREE.Points;
+const starStrength = weather ? .36 : 1;
+(stars.material as THREE.PointsMaterial).transparent = true;
+(stars.material as THREE.PointsMaterial).opacity = starStrength;
 // Static opaque scenery casts shadows only when the high preset is selected.
 scene.traverse((o) => {
   if (!(o instanceof THREE.Mesh)) return;
@@ -226,7 +234,8 @@ function applyDawn(k: number) {
   moonL.intensity = NIGHT_MOON + (1.75 - NIGHT_MOON) * k; moonL.color.set(NIGHT_MOON_COLOR).lerp(DAWN_MOON, k);
   film.dataset.dawn = String(k); setFilm(quality, k);
   for (const l of refs.lamps) l.userData.dawnF = 1 - k * 0.85;
-  const stars = scene.getObjectByName('stars') as THREE.Points; (stars.material as THREE.PointsMaterial).opacity = 1 - k; (stars.material as THREE.PointsMaterial).transparent = true;
+  (stars.material as THREE.PointsMaterial).opacity = starStrength * (1-k);
+  sky?.setDawn(k);
 }
 
 addEventListener('resize', () => { if (innerWidth < 2 || innerHeight < 2) return; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); scale.reset(renderBounds(quality, devicePixelRatio, classic)); resizeRender(); });
@@ -263,6 +272,7 @@ function frame(now: number) {
   if (!document.hidden && (!paused || now - lastRender >= 1000 / 12)) {
     if (paused) player.update(0);
     if (contacts) contacts.updateCat(ambient.catPos, dawn);
+    sky?.follow(camera.position);
     // Avoid flashlight shadow passes while paused or when the flashlight is off.
     if (!classic) renderer.shadowMap.autoUpdate = !paused && flash.visible;
     renderer.render(scene, camera);
@@ -284,7 +294,7 @@ function frame(now: number) {
   if (showPerf && now - perfStart >= 1000) {
     const fps = Math.round(rendered * 1000 / (now - perfStart));
     const info = renderer.info.render;
-    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : 'v0.5 cinematic'} | ${scale.ratio.toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}`;
+    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : weather ? 'v0.6 weathered' : 'v0.5 cinematic'} | ${scale.ratio.toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}`;
     perfStart = now; rendered = 0;
   }
   requestAnimationFrame(frame);
@@ -294,7 +304,7 @@ requestAnimationFrame(frame);
 // Test hooks: drive the player physically along the road (no teleporting).
 (window as any).__ronda = {
   game, player, anomalies, ambient, refs, ROUTE_LEN,
-  visualStats: () => ({ classic, quality, ratio: scale.ratio, adaptive: adaptiveEnabled, contacts: contacts?.count ?? 0 }),
+  visualStats: () => ({ classic, weather, spatial, quality, ratio: scale.ratio, adaptive: adaptiveEnabled, contacts: contacts?.count ?? 0 }),
   /** walk to arc length `s` along the loop, physically, simulating dt steps */
   walkTo(targetS: number, maxSteps = 20000) {
     const dt = 1 / 60;

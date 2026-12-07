@@ -3,14 +3,14 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /** Collects static geometry per material and merges it into a handful of draw calls. */
 export class Batcher {
-  private groups = new Map<string, THREE.BufferGeometry[]>();
+  private groups = new Map<string, { materialKey: string; geos: THREE.BufferGeometry[] }>();
   private tmpColor = new THREE.Color();
   private suppressed = false;
   withSuppressedGeometry(fn: () => void) {
     const before = this.suppressed; this.suppressed = true;
     try { fn(); } finally { this.suppressed = before; }
   }
-  constructor(private materials: Record<string, THREE.Material>) {}
+  constructor(private materials: Record<string, THREE.Material>, private spatial = false) {}
 
   put(key: string, color: number, geo: THREE.BufferGeometry, m: THREE.Matrix4, preserveColor = false) {
     if (this.suppressed) { geo.dispose(); return; }
@@ -27,16 +27,24 @@ export class Batcher {
     const arr = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { arr[i * 3] = existing ? existing.getX(i) : c.r; arr[i * 3 + 1] = existing ? existing.getY(i) : c.g; arr[i * 3 + 2] = existing ? existing.getZ(i) : c.b; }
     g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-    if (!this.groups.has(key)) this.groups.set(key, []);
-    this.groups.get(key)!.push(g);
+    // Whole objects are assigned to cells by bounds center; never clip triangles.
+    // Keep transparent decals global and partition heavy opaque groups only.
+    let groupKey = key;
+    if (this.spatial && ['plaster','plasterDamp','brick','roof','wood','woodPainted','plain','model','leaf','foliage'].includes(key)) {
+      g.computeBoundingBox(); const b = g.boundingBox!;
+      const cell = 28;
+      groupKey += ':' + Math.floor((b.min.x+b.max.x)*.5/cell) + ':' + Math.floor((b.min.z+b.max.z)*.5/cell);
+    }
+    if (!this.groups.has(groupKey)) this.groups.set(groupKey, {materialKey:key,geos:[]});
+    this.groups.get(groupKey)!.geos.push(g);
   }
 
   build(scene: THREE.Object3D) {
-    for (const [key, geos] of this.groups) {
+    for (const {materialKey:key, geos} of this.groups.values()) {
       const merged = mergeGeometries(geos, false);
       for (const g of geos) g.dispose();
       if (!merged) continue;
-      merged.computeBoundingSphere();
+      merged.computeBoundingBox(); merged.computeBoundingSphere();
       const mesh = new THREE.Mesh(merged, this.materials[key]);
       mesh.matrixAutoUpdate = false;
       mesh.name = 'batch_' + key;

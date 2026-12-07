@@ -16,6 +16,9 @@
   button{font-family:Georgia,serif;font-size:20px;padding:12px 34px;background:#3a2412;color:#f4e8d0;border:2px solid #a07040;border-radius:4px;cursor:pointer}
   button:hover{background:#5a3818}
   #dot{position:fixed;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:rgba(255,255,255,.45);z-index:5}
+  #filmLook{position:fixed;inset:0;pointer-events:none;z-index:3;opacity:0;background:radial-gradient(ellipse at center,transparent 47%,rgba(8,13,23,.18) 80%,rgba(5,8,14,.36) 100%)}
+  #filmLook::after{content:'';position:absolute;inset:0;opacity:.045;background-size:128px 128px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.87' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");}
+  @media(prefers-reduced-motion:reduce){#filmLook::after{display:none}}
   #spook{position:fixed;inset:0;pointer-events:none;opacity:0;z-index:4;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 35%,rgba(4,0,8,.85) 100%)}
   #hint{position:fixed;left:0;right:0;bottom:12%;text-align:center;font-size:18px;color:#e8dcc0;opacity:0;transition:opacity .8s;z-index:6;text-shadow:0 0 6px #000}
   #end{background:rgba(255,240,220,.0);transition:background 4s}
@@ -36,13 +39,14 @@
 </head>
 <body>
 <div id="game"></div>
+<div id="filmLook" aria-hidden="true"></div>
 <div id="spook"></div>
 <div id="dot"></div>
 <div id="hint"></div>
 <div id="perf" hidden></div>
 <div class="ov" id="intro">
   <h1>RONDA: Gang Terakhir</h1>
-  <h2>Ronda malam di kampung, tengah malam</h2>
+  <h2>Ronda malam di kampung, tengah malam · v0.5</h2>
   <div class="quote">"Kalau semuanya aman, lanjutkan ronda sampai kembali ke pos. Kalau melihat sesuatu yang aneh, putar balik lewat jalan tadi."</div>
   <div class="ctrl">WASD — berjalan &nbsp;·&nbsp; Shift — lari &nbsp;·&nbsp; Mouse — melihat &nbsp;·&nbsp; F — senter &nbsp;·&nbsp; ESC — jeda<br>Mulai ronda lewat <b>Gang Mawar</b>. Delapan ronda benar berturut-turut menyelesaikan malam.</div>
   <label class="graphics">Kualitas grafis <select id="qualityIntro"><option value="low">Low</option><option value="balanced" selected>Balanced</option><option value="high">High — bayangan senter</option></select></label>

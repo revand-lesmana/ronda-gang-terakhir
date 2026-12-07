@@ -7,11 +7,15 @@ import { Anomalies } from './anomalies';
 import { Game } from './game';
 import { Audio } from './audio';
 import { Ambient } from './ambient';
-import { pointAt, ROUTE_LEN, projectRoute } from './map';
+import { pointAt, ROUTE_LEN, projectRoute, CIRCLES } from './map';
+import { createContactShadows, configureLampGlow, AdaptiveResolution, renderBounds } from './cinematic';
 
 async function bootstrap() {
 const startButton = document.getElementById('startBtn') as HTMLButtonElement;
 startButton.disabled = true;
+const params = new URLSearchParams(location.search);
+const classic = params.get('visual') === 'classic';
+const adaptiveEnabled = !classic && params.get('adaptive') !== '0';
 const models = await loadModels();
 const modelStatus = `GLB ${Object.keys(models).length}/${MODEL_IDS.length}`;
 const $ = (id: string) => document.getElementById(id)!;
@@ -19,30 +23,37 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
 renderer.setSize(Math.max(2, innerWidth), Math.max(2, innerHeight));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.1;
+renderer.toneMappingExposure = classic ? 1.1 : 1.02;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 $('game').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const NIGHT_BG = new THREE.Color(0x05070d), DAWN_BG = new THREE.Color(0xc8a8a0);
-const NIGHT_FOG = new THREE.Color(0x080a12), DAWN_FOG = new THREE.Color(0xb8b0b4);
+const NIGHT_BG = new THREE.Color(classic ? 0x05070d : 0x101824), DAWN_BG = new THREE.Color(0xc8a8a0);
+const NIGHT_FOG = new THREE.Color(classic ? 0x080a12 : 0x101824), DAWN_FOG = new THREE.Color(0xb8b0b4);
+const NIGHT_DENSITY = classic ? 0.05 : 0.035;
+const NIGHT_HEMI = classic ? 0.9 : 1.22;
+const NIGHT_HEMI_COLOR = classic ? 0x3a4870 : 0x64758f;
+const NIGHT_MOON = classic ? 0.35 : 0.49;
+const NIGHT_MOON_COLOR = classic ? 0x8090c0 : 0x8da8cf;
+const FLASH_BASE = classic ? 45 : 30;
 scene.background = NIGHT_BG.clone();
-const fog = new THREE.FogExp2(NIGHT_FOG.getHex(), 0.05);
+const fog = new THREE.FogExp2(NIGHT_FOG.getHex(), NIGHT_DENSITY);
 scene.fog = fog;
 const camera = new THREE.PerspectiveCamera(70, Math.max(2, innerWidth) / Math.max(2, innerHeight), 0.05, 400);
 scene.add(camera);
 
-const hemi = new THREE.HemisphereLight(0x3a4870, 0x100c08, 0.9);
+const hemi = new THREE.HemisphereLight(NIGHT_HEMI_COLOR, classic ? 0x100c08 : 0x332a25, NIGHT_HEMI);
 scene.add(hemi);
-const moonL = new THREE.DirectionalLight(0x8090c0, 0.35);
+const moonL = new THREE.DirectionalLight(NIGHT_MOON_COLOR, NIGHT_MOON);
 moonL.position.set(-40, 60, -30); scene.add(moonL);
 
-const flash = new THREE.SpotLight(0xfff0d8, 45, 32, 0.42, 0.55, 1.4);
+const flash = new THREE.SpotLight(classic ? 0xfff0d8 : 0xfff3df, FLASH_BASE, classic ? 32 : 28, classic ? 0.42 : 0.53, classic ? 0.55 : 0.85, classic ? 1.4 : 1.55);
 flash.position.set(0.2, -0.2, 0); camera.add(flash);
 flash.target.position.set(0, -0.15, -1); camera.add(flash.target);
-flash.shadow.mapSize.set(1024, 1024);
+flash.shadow.mapSize.set(classic ? 1024 : 512, classic ? 1024 : 512);
 flash.shadow.camera.near = 0.15;
-flash.shadow.camera.far = 32;
+flash.shadow.camera.far = classic ? 32 : 24;
+flash.shadow.radius = classic ? 1 : 2;
 flash.shadow.bias = -0.00015;
 flash.shadow.normalBias = 0.025;
 
@@ -56,12 +67,16 @@ function buildScenery() {
   try { return buildWorld(scene, models); } finally { Math.random = original; }
 }
 const refs = buildScenery();
+// Capture static obstacles before Anomalies registers its dynamic colliders.
+const contacts = classic ? null : createContactShadows(scene, CIRCLES.filter(c => c.on !== false));
+if (!classic) configureLampGlow(refs.lamps);
 const pbr = new PbrController(scene);
 // Static opaque scenery casts shadows only when the high preset is selected.
 scene.traverse((o) => {
   if (!(o instanceof THREE.Mesh)) return;
   o.receiveShadow = o.name === 'ground' || o.name.startsWith('batch_');
-  o.castShadow = ['batch_plaster', 'batch_plasterDamp', 'batch_brick', 'batch_roof', 'batch_wood', 'batch_woodPainted', 'batch_plain', 'batch_leaf', 'batch_model'].includes(o.name);
+  const solid = ['batch_plaster', 'batch_plasterDamp', 'batch_brick', 'batch_roof', 'batch_wood', 'batch_woodPainted', 'batch_plain', 'batch_model'];
+  o.castShadow = solid.includes(o.name) || (classic && o.name === 'batch_leaf');
 });
 const anomalies = new Anomalies(scene, refs);
 const player = new Player(camera);
@@ -73,6 +88,17 @@ const QUALITY = { low: { ratio: 0.85, shadows: false }, balanced: { ratio: 1.25,
 let quality: Quality = 'balanced';
 try { const saved = localStorage.getItem('ronda.graphics'); if (saved === 'low' || saved === 'balanced' || saved === 'high') quality = saved; } catch { /* storage can be blocked */ }
 const qualityInputs = [$('qualityIntro'), $('qualityPause')] as HTMLSelectElement[];
+const film = $('filmLook');
+const scale = new AdaptiveResolution(renderBounds(quality, devicePixelRatio, classic), adaptiveEnabled);
+function resizeRender() {
+  renderer.setPixelRatio(scale.ratio);
+  renderer.setSize(Math.max(2, innerWidth), Math.max(2, innerHeight));
+}
+function setFilm(q: Quality, morning = 0) {
+  const strength = classic || q === 'low' ? 0 : (1 - morning);
+  film.style.opacity = String(strength);
+  if (contacts) contacts.setEnabled(q !== 'low');
+}
 function applyQuality(next: Quality) {
   quality = next;
   pbr.setQuality(next);
@@ -83,8 +109,9 @@ function applyQuality(next: Quality) {
   if (changed) scene.traverse((o) => {
     if (o instanceof THREE.Mesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.needsUpdate = true;
   });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, config.ratio));
-  renderer.setSize(Math.max(2, innerWidth), Math.max(2, innerHeight));
+  scale.reset(renderBounds(next, devicePixelRatio, classic));
+  resizeRender();
+  setFilm(next, Number(film.dataset.dawn || 0));
   qualityInputs.forEach((input) => { input.value = next; });
   try { localStorage.setItem('ronda.graphics', next); } catch { /* optional */ }
 }
@@ -134,13 +161,13 @@ game.onEnding = () => { ending = true; audio.setMorning(true); };
 player.onStep = () => audio.step(player.run);
 
 /* Wrong call: flashlight and streetlights stutter, the edges close in, a whisper is heard. Same for every kind of mistake. */
-const SPOOK_DUR = 3.2, FLASH_BASE = 45;
+const SPOOK_DUR = 3.2;
 const spookEl = $('spook');
 let spookT = 0;
 game.onWrong = () => { spookT = SPOOK_DUR; audio.whisper(); };
 function clearSpook() {
   spookT = 0; ambient.spook = 1; flash.intensity = FLASH_BASE; spookEl.style.opacity = '0';
-  if (!ending) hemi.intensity = 0.9;
+  if (!ending) hemi.intensity = NIGHT_HEMI;
 }
 function updateSpook(dt: number) {
   if (spookT <= 0) return;
@@ -154,7 +181,7 @@ function updateSpook(dt: number) {
   k = 1 - (1 - k) * fade;
   ambient.spook = k;
   flash.intensity = FLASH_BASE * k;
-  if (!ending) hemi.intensity = 0.9 * (0.5 + 0.5 * k);
+  if (!ending) hemi.intensity = NIGHT_HEMI * (0.5 + 0.5 * k);
   spookEl.style.opacity = String(Math.min(1, e / 0.3) * fade * (0.6 + 0.4 * Math.sin(e * 5)));
 }
 
@@ -193,15 +220,16 @@ const DAWN_HEMI = new THREE.Color(0xffe0d0), DAWN_MOON = new THREE.Color(0xffc8a
 function applyDawn(k: number) {
   (scene.background as THREE.Color).copy(NIGHT_BG).lerp(DAWN_BG, k);
   fog.color.copy(NIGHT_FOG).lerp(DAWN_FOG, k);
-  fog.density = 0.05 - 0.032 * k;
-  hemi.intensity = 0.9 + 2.2 * k;
-  hemi.color.copy(tmpC.set(0x3a4870)).lerp(DAWN_HEMI, k);
-  moonL.intensity = 0.35 + 1.4 * k; moonL.color.set(0x8090c0).lerp(DAWN_MOON, k);
+  fog.density = NIGHT_DENSITY + (0.018 - NIGHT_DENSITY) * k;
+  hemi.intensity = NIGHT_HEMI + (3.1 - NIGHT_HEMI) * k;
+  hemi.color.copy(tmpC.set(NIGHT_HEMI_COLOR)).lerp(DAWN_HEMI, k);
+  moonL.intensity = NIGHT_MOON + (1.75 - NIGHT_MOON) * k; moonL.color.set(NIGHT_MOON_COLOR).lerp(DAWN_MOON, k);
+  film.dataset.dawn = String(k); setFilm(quality, k);
   for (const l of refs.lamps) l.userData.dawnF = 1 - k * 0.85;
   const stars = scene.getObjectByName('stars') as THREE.Points; (stars.material as THREE.PointsMaterial).opacity = 1 - k; (stars.material as THREE.PointsMaterial).transparent = true;
 }
 
-addEventListener('resize', () => { if (innerWidth < 2 || innerHeight < 2) return; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setPixelRatio(Math.min(devicePixelRatio, QUALITY[quality].ratio)); renderer.setSize(innerWidth, innerHeight); });
+addEventListener('resize', () => { if (innerWidth < 2 || innerHeight < 2) return; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); scale.reset(renderBounds(quality, devicePixelRatio, classic)); resizeRender(); });
 
 function stepSim(dt: number) {
   player.update(dt);
@@ -225,6 +253,8 @@ const perfEl = $('perf');
 const showPerf = new URLSearchParams(location.search).has('perf');
 perfEl.hidden = !showPerf;
 let rendered = 0, perfStart = last;
+let activeFrames = 0, activeSince = last;
+let sampling = false;
 function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (!paused) stepSim(dt);
@@ -232,14 +262,29 @@ function frame(now: number) {
   // Menus remain responsive while reducing GPU work; active play is uncapped.
   if (!document.hidden && (!paused || now - lastRender >= 1000 / 12)) {
     if (paused) player.update(0);
+    if (contacts) contacts.updateCat(ambient.catPos, dawn);
+    // Avoid flashlight shadow passes while paused or when the flashlight is off.
+    if (!classic) renderer.shadowMap.autoUpdate = !paused && flash.visible;
     renderer.render(scene, camera);
     lastRender = now;
     rendered++;
   }
+  // Sample only uninterrupted, visible gameplay; never menu FPS or a hidden tab.
+  if (paused || document.hidden) { sampling = false; activeFrames = 0; activeSince = now; scale.clearSamples(); }
+  else if (!sampling) { sampling = true; activeFrames = 0; activeSince = now; }
+  else {
+    activeFrames++;
+    const elapsed = now - activeSince;
+    if (elapsed >= 2000) {
+      if (elapsed < 5000 && scale.sample(activeFrames * 1000 / elapsed)) resizeRender();
+      else if (elapsed >= 5000) scale.clearSamples();
+      activeFrames = 0; activeSince = now;
+    }
+  }
   if (showPerf && now - perfStart >= 1000) {
     const fps = Math.round(rendered * 1000 / (now - perfStart));
     const info = renderer.info.render;
-    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}`;
+    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : 'v0.5 cinematic'} | ${scale.ratio.toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}`;
     perfStart = now; rendered = 0;
   }
   requestAnimationFrame(frame);
@@ -249,6 +294,7 @@ requestAnimationFrame(frame);
 // Test hooks: drive the player physically along the road (no teleporting).
 (window as any).__ronda = {
   game, player, anomalies, ambient, refs, ROUTE_LEN,
+  visualStats: () => ({ classic, quality, ratio: scale.ratio, adaptive: adaptiveEnabled, contacts: contacts?.count ?? 0 }),
   /** walk to arc length `s` along the loop, physically, simulating dt steps */
   walkTo(targetS: number, maxSteps = 20000) {
     const dt = 1 / 60;

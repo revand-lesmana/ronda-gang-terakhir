@@ -11,7 +11,9 @@ export class AdaptiveResolution {
   ratio: number;
   private slow = 0;
   private fast = 0;
-  constructor(private bounds: Bounds, private enabled = true) { this.ratio = bounds.max; }
+  private bounds: Bounds;
+  private enabled: boolean;
+  constructor(bounds: Bounds, enabled = true) { this.bounds = bounds; this.enabled = enabled; this.ratio = bounds.max; }
   reset(bounds: Bounds) { this.bounds = bounds; this.ratio = bounds.max; this.clearSamples(); }
   clearSamples() { this.slow = 0; this.fast = 0; }
   /** Called once per ~2s of uninterrupted active gameplay. */

@@ -90,6 +90,38 @@ function applyQuality(next: Quality) {
 }
 qualityInputs.forEach((input) => input.addEventListener('change', () => applyQuality(input.value as Quality)));
 applyQuality(quality);
+const controlPairs = ['Intro', 'Pause'].map(s => ({
+  range: $('sens' + s) as HTMLInputElement,
+  value: $('sensValue' + s) as HTMLOutputElement,
+  invert: $('invert' + s) as HTMLInputElement,
+  reset: $('resetControls' + s) as HTMLButtonElement,
+}));
+let sensitivity = 100, invertY = false;
+try {
+  const raw = localStorage.getItem('ronda.controls');
+  if (raw) {
+    const saved = JSON.parse(raw);
+    if (typeof saved?.sensitivity === 'number' && Number.isFinite(saved.sensitivity)) sensitivity = saved.sensitivity;
+    invertY = saved?.invertY === true;
+  }
+} catch { /* invalid/unavailable storage: default controls */ }
+function applyControls(next: number, inverted: boolean) {
+  sensitivity = Number.isFinite(next) ? Math.max(40, Math.min(250, Math.round(next / 10) * 10)) : 100;
+  invertY = inverted;
+  player.setMouseSettings(sensitivity / 100, invertY);
+  for (const c of controlPairs) {
+    c.range.value = String(sensitivity);
+    c.value.value = sensitivity + '%';
+    c.invert.checked = invertY;
+  }
+  try { localStorage.setItem('ronda.controls', JSON.stringify({ sensitivity, invertY })); } catch { /* optional */ }
+}
+for (const c of controlPairs) {
+  c.range.addEventListener('input', () => applyControls(c.range.valueAsNumber, c.invert.checked));
+  c.invert.addEventListener('change', () => applyControls(sensitivity, c.invert.checked));
+  c.reset.addEventListener('click', () => applyControls(100, false));
+}
+applyControls(sensitivity, invertY);
 ambient.onMeow = (pan, vol) => audio.meow(pan, vol);
 game.onBoard = (n) => refs.boardDraw(n);
 

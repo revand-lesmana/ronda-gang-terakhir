@@ -68,8 +68,11 @@ function buildCurtains(spots: WorldRefs['curtainSpots']) {
 /* ------------------------------------------------------------------ */
 function buildCat() {
   const root = new THREE.Group();
-  const ginger = new THREE.MeshLambertMaterial({ color: 0xc8742c });
-  const white = new THREE.MeshLambertMaterial({ color: 0xe8e2d4 });
+  const coat = new URLSearchParams(location.search).get('catCoat');
+  const classic = new URLSearchParams(location.search).has('legacyModels');
+  const ginger = new THREE.MeshLambertMaterial({ color: coat === 'black' ? 0x303235 : coat === 'gray' ? 0x7b7975 : 0xc8742c });
+  const white = new THREE.MeshLambertMaterial({ color: coat === 'black' ? 0x45464a : 0xe8e2d4 });
+  const stripe = new THREE.MeshLambertMaterial({ color: coat === 'black' ? 0x252729 : coat === 'gray' ? 0x474748 : 0x955222 });
   const dark = new THREE.MeshLambertMaterial({ color: 0x1a1410 });
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0x9dff6a });
   const body = new THREE.Group(); root.add(body);
@@ -86,6 +89,31 @@ function buildCat() {
     const eye = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), eyeMat); eye.position.set(sx * 0.028, 0.012, 0.066); head.add(eye);
     const pupil = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.018, 0.004), dark); pupil.position.set(sx * 0.028, 0.012, 0.078); head.add(pupil);
   }
+  if (!classic) {
+    const detail = (parent: THREE.Object3D, material: THREE.Material, x:number,y:number,z:number,sx:number,sy:number,sz:number) => {
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(1,10,8),material);
+      mesh.position.set(x,y,z); mesh.scale.set(sx,sy,sz); parent.add(mesh); return mesh;
+    };
+    // Cheek pads, pink ear interiors, forehead stripes and a more defined muzzle.
+    const pink = new THREE.MeshLambertMaterial({color:0xb97772});
+    for (const sx of [-1,1]) {
+      detail(head,white,sx*.021,-.026,.068,.028,.022,.025);
+      const inner = new THREE.Mesh(new THREE.ConeGeometry(.017,.034,4),pink);
+      inner.position.set(sx*.042,.068,.009); inner.rotation.z=-sx*.25; head.add(inner);
+      for (let i=0;i<3;i++) {
+        const line = new THREE.Mesh(new THREE.CylinderGeometry(.0009,.0009,.074,4),new THREE.MeshLambertMaterial({color:0xcac4b5}));
+        line.position.set(sx*.059,-.025+i*.009,.08-i*.007);
+        line.rotation.z=sx*(Math.PI/2+(i-1)*.17); head.add(line);
+      }
+      const brow = detail(head,stripe,sx*.022,.047,.047,.008,.025,.009); brow.rotation.z=-sx*.22;
+      // Curved bands on the flanks, thin enough to retain the torso silhouette.
+      if (coat !== 'black') for (let i=0;i<3;i++) {
+        const band=detail(body,stripe,sx*.101,.214,-.09+i*.075,.012,.062,.016); band.rotation.x=-.23;
+      }
+    }
+    detail(body,ginger,0,.237,.145,.087,.09,.105);
+    detail(head,stripe,0,.058,.018,.009,.006,.031);
+  }
   const legs: THREE.Group[] = [];
   for (const [lx, lz] of [[-0.05, 0.13], [0.05, 0.13], [-0.05, -0.13], [0.05, -0.13]]) {
     const pivot = new THREE.Group(); pivot.position.set(lx, 0.17, lz); body.add(pivot);
@@ -98,6 +126,10 @@ function buildCat() {
   for (let i = 0; i < 6; i++) {
     const seg = new THREE.Group(); seg.position.copy(tp); parent.add(seg);
     const m = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.06, 6), i === 5 ? white : ginger); m.rotation.x = Math.PI / 2; m.position.z = -0.03; seg.add(m);
+    if (!classic && i % 2 === 1 && i < 5 && coat !== 'black') {
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(.0185,.0185,.016,8),stripe);
+      band.rotation.x=Math.PI/2; band.position.z=-.034; seg.add(band);
+    }
     tail.push(seg); parent = seg; tp = new THREE.Vector3(0, 0, -0.06);
   }
   return { root, body, head, legs, tail, eyeMat };

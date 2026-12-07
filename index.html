@@ -21,6 +21,15 @@
   #end{background:rgba(255,240,220,.0);transition:background 4s}
   .graphics{font:14px sans-serif;color:#d0c6b2;margin:0 0 18px;display:flex;gap:10px;align-items:center}
   .graphics select{background:#211d19;color:#eee0c9;border:1px solid #77644c;padding:6px 10px;border-radius:4px}
+  .ov{overflow-y:auto}
+  .controls{font:14px sans-serif;color:#d0c6b2;width:min(340px,100%);box-sizing:border-box;border:1px solid #77644c;border-radius:5px;padding:10px 14px;margin:0 0 18px;text-align:left}
+  .controls legend{padding:0 5px;color:#b8a888}
+  .controls label{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:5px 0}
+  .controls input[type=range]{width:100%;accent-color:#bc8751}
+  .controls input[type=checkbox]{accent-color:#bc8751}
+  .controls output{font-variant-numeric:tabular-nums}
+  .controls button{font:12px sans-serif;padding:5px 9px;border-width:1px}
+  @media(max-height:670px){.ov{justify-content:flex-start;padding:15px}.ov h1{font-size:34px}.ov h2,.ctrl,.quote{margin-bottom:12px}}
   #perf{position:fixed;top:12px;left:12px;z-index:7;font:12px monospace;color:#e6e6da;background:#000a;padding:6px;pointer-events:none;white-space:pre}
   #end h1{color:#3a2a1a;text-shadow:none}
 </style>
@@ -37,11 +46,23 @@
   <div class="quote">"Kalau semuanya aman, lanjutkan ronda sampai kembali ke pos. Kalau melihat sesuatu yang aneh, putar balik lewat jalan tadi."</div>
   <div class="ctrl">WASD — berjalan &nbsp;·&nbsp; Shift — lari &nbsp;·&nbsp; Mouse — melihat &nbsp;·&nbsp; F — senter &nbsp;·&nbsp; ESC — jeda<br>Mulai ronda lewat <b>Gang Mawar</b>. Delapan ronda benar berturut-turut menyelesaikan malam.</div>
   <label class="graphics">Kualitas grafis <select id="qualityIntro"><option value="low">Low</option><option value="balanced" selected>Balanced</option><option value="high">High — bayangan senter</option></select></label>
+  <fieldset class="controls"><legend>Kontrol mouse</legend>
+    <label for="sensIntro">Sensitivitas <output id="sensValueIntro" for="sensIntro">100%</output></label>
+    <input id="sensIntro" aria-label="Sensitivitas mouse" type="range" min="40" max="250" step="10" value="100">
+    <label for="invertIntro">Invert Y <input id="invertIntro" type="checkbox"></label>
+    <button type="button" id="resetControlsIntro">Reset kontrol</button>
+  </fieldset>
   <button id="startBtn">Mulai Ronda</button>
 </div>
 <div class="ov hidden" id="pause">
   <h1>Jeda</h1><h2>Ronda masih berlangsung...</h2>
   <label class="graphics">Kualitas grafis <select id="qualityPause"><option value="low">Low</option><option value="balanced" selected>Balanced</option><option value="high">High — bayangan senter</option></select></label>
+  <fieldset class="controls"><legend>Kontrol mouse</legend>
+    <label for="sensPause">Sensitivitas <output id="sensValuePause" for="sensPause">100%</output></label>
+    <input id="sensPause" aria-label="Sensitivitas mouse" type="range" min="40" max="250" step="10" value="100">
+    <label for="invertPause">Invert Y <input id="invertPause" type="checkbox"></label>
+    <button type="button" id="resetControlsPause">Reset kontrol</button>
+  </fieldset>
   <button id="resumeBtn">Lanjutkan</button>
 </div>
 <div class="ov hidden" id="end">

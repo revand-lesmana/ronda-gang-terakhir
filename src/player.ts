@@ -6,6 +6,13 @@ export class Player {
   yaw = -Math.PI / 2;
   pitch = 0;
   keys = new Set<string>();
+  /** Multiplier on the original mouse look speed, independent of frame rate. */
+  mouseSensitivity = 1;
+  invertY = false;
+  setMouseSettings(sensitivity: number, invertY: boolean) {
+    this.mouseSensitivity = Number.isFinite(sensitivity) ? Math.max(0.4, Math.min(2.5, sensitivity)) : 1;
+    this.invertY = invertY;
+  }
   speed = 3.4;
   runSpeed = 6.4;
   /** 0 = walking, 1 = full run (eased so it never snaps) */
@@ -30,8 +37,9 @@ export class Player {
   }
 
   look(dx: number, dy: number) {
-    this.yaw -= dx * 0.0022;
-    this.pitch = Math.max(-1.35, Math.min(1.35, this.pitch - dy * 0.0022));
+    const lookSpeed = 0.0022 * this.mouseSensitivity;
+    this.yaw -= dx * lookSpeed;
+    this.pitch = Math.max(-1.35, Math.min(1.35, this.pitch - dy * lookSpeed * (this.invertY ? -1 : 1)));
   }
 
   reset(x: number, z: number, yaw: number) {

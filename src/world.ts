@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Batcher, boxGeo, mat } from './batch';
 import * as T from './textures';
 import { putModel, replaceModel, type Models } from './models';
+import { porchProp, scooterDetails } from './kampungProps';
 import { ROUTE, SPURS, PLAZA, ROAD_HALF, ROADBLOCK_INSET, pointAt, projectRoute, roadDist, inPlaza, CIRCLES, RECTS, V2 } from './map';
 
 const R = (a: number, b: number) => a + Math.random() * (b - a);
@@ -51,6 +52,8 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}): WorldRefs {
   mats.plasterDamp = mats.plaster; mats.woodPainted = mats.wood;
   const B = new Batcher(mats);
   const curtainSpots: Anchor[] = [];
+  const porchPropsEnabled = !new URLSearchParams(location.search).has('legacyModels');
+  let porchPropCount = 0;
   const box = (key: string, col: number, w: number, h: number, d: number, m: THREE.Matrix4) => B.put(key, col, boxGeo(w, h, d), m);
   const cyl = (key: string, col: number, r1: number, r2: number, h: number, m: THREE.Matrix4, seg = 8) => B.put(key, col, new THREE.CylinderGeometry(r1, r2, h, seg), m);
 
@@ -120,7 +123,16 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}): WorldRefs {
     const gable = new THREE.ExtrudeGeometry(shape, { depth: w, bevelEnabled: false });
     B.put(wallKey, wc, gable, mat(base, -w / 2, h, 0, 0, Math.PI / 2));
     if (Math.random() < 0.2) cyl('plain', 0xe07a20, 0.5, 0.5, 1.0, mat(base, R(-w / 4, w / 4), h + rise + 0.3, -d / 4), 12);
-    if (opts.decorated) putModel(B, models, 'house_facade', mat(base, 0, 0, fz, 0, 0, 0, w/6, h/3, 1));
+    if (opts.decorated) {
+      putModel(B, models, 'house_facade', mat(base, 0, 0, fz, 0, 0, 0, w/6, h/3, 1));
+      // Only ordinary house porches, away from traversable roads and plaza. No RNG or collision changes.
+      const px = (style % 2 ? -1 : 1) * (w / 2 - 0.55), pz = fz + 0.43;
+      const pos = new THREE.Vector3(px, 0.16, pz).applyMatrix4(base);
+      if (porchPropsEnabled && porchPropCount < 30 && roadDist(pos.x, pos.z) > ROAD_HALF + 0.65 && !inPlaza(pos.x, pos.z, 0.8) && !zones.some(zn => Math.hypot(pos.x - zn.x, pos.z - zn.z) < zn.r + 0.8)) {
+        porchProp(B, mat(base, px, 0.16, pz), porchPropCount % 5, style);
+        porchPropCount++;
+      }
+    }
     return { base, h, winPos, wc };
   };
 
@@ -320,13 +332,20 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}): WorldRefs {
 
   // ---------- props ----------
   replaceModel(B,models,'bakso_cart',mat(null,5.4,0,-5.2,0,.3),() => bakso(B,scene,5.4,-5.2,.3)); CIRCLES.push({ x: 5.4, z: -5.2, r: 0.9 });
+  let motorIndex = 0;
+  const parkedMotor = (x: number, z: number, ry: number) => {
+    const transform = mat(null,x,0,z,0,ry,0,.95,1,.94);
+    replaceModel(B,models,'scooter',transform,() => motor(B,x,z,ry));
+    if (models.scooter) scooterDetails(B, transform, motorIndex);
+    motorIndex++;
+  };
   for (const [x, z, a] of [[-7, -1.3, 0.2], [6.4, 5.2, 1.4], [19, -2.4, 0], [22.5, 37.0, 1.7], [-18.8, 52.5, 0.8], [-27.2, 38, 1.5]] as [number, number, number][]) {
-    if (inPlaza(x, z, -1.5)) { replaceModel(B,models,'scooter',mat(null,x,0,z,0,a,0,.95,1,.94),() => motor(B,x,z,a)); CIRCLES.push({ x, z, r: 0.75 }); continue; }
+    if (inPlaza(x, z, -1.5)) { parkedMotor(x,z,a); CIRCLES.push({ x, z, r: 0.75 }); continue; }
     // on the street: park it along the road edge, parallel to the road, clear of the walls
     const q = projectRoute(x, z);
     const side = (q.tx * (z - q.z) - q.tz * (x - q.x)) >= 0 ? 1 : -1;
     const mx = q.x - q.tz * side * 1.3, mz = q.z + q.tx * side * 1.3;
-    const ry = Math.atan2(q.tx,q.tz); replaceModel(B,models,'scooter',mat(null,mx,0,mz,0,ry,0,.95,1,.94),() => motor(B,mx,mz,ry)); CIRCLES.push({ x: mx, z: mz, r: 0.6 });
+    const ry = Math.atan2(q.tx,q.tz); parkedMotor(mx,mz,ry); CIRCLES.push({ x: mx, z: mz, r: 0.6 });
   }
   // gapura arches at entrances A and B
   gapura(B, scene, 9.6, 0, Math.PI / 2, 'GANG MAWAR');

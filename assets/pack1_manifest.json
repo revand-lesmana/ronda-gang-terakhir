@@ -1,0 +1,185 @@
+{
+  "version": "0.1",
+  "method": "deterministic procedural prototype",
+  "seed": 20261207,
+  "materials": [
+    {
+      "id": "ENV-001_asphalt_dry",
+      "label": "Aspal kering",
+      "size_px": [
+        512,
+        512
+      ],
+      "tile_m": 2.0,
+      "normal_convention": "OpenGL +Y",
+      "metalness": 0,
+      "files": {
+        "baseColor": "assets/materials/ENV-001_asphalt_dry/basecolor.webp",
+        "normal": "assets/materials/ENV-001_asphalt_dry/normal.png",
+        "roughness": "assets/materials/ENV-001_asphalt_dry/roughness.png",
+        "height": "assets/materials/ENV-001_asphalt_dry/height.png"
+      }
+    },
+    {
+      "id": "ENV-002_asphalt_damp",
+      "label": "Aspal lembap",
+      "size_px": [
+        512,
+        512
+      ],
+      "tile_m": 2.0,
+      "normal_convention": "OpenGL +Y",
+      "metalness": 0,
+      "files": {
+        "baseColor": "assets/materials/ENV-002_asphalt_damp/basecolor.webp",
+        "normal": "assets/materials/ENV-002_asphalt_damp/normal.png",
+        "roughness": "assets/materials/ENV-002_asphalt_damp/roughness.png",
+        "height": "assets/materials/ENV-002_asphalt_damp/height.png"
+      }
+    },
+    {
+      "id": "ENV-004_plaster_worn",
+      "label": "Semen kusam",
+      "size_px": [
+        512,
+        512
+      ],
+      "tile_m": 2.0,
+      "normal_convention": "OpenGL +Y",
+      "metalness": 0,
+      "files": {
+        "baseColor": "assets/materials/ENV-004_plaster_worn/basecolor.webp",
+        "normal": "assets/materials/ENV-004_plaster_worn/normal.png",
+        "roughness": "assets/materials/ENV-004_plaster_worn/roughness.png",
+        "height": "assets/materials/ENV-004_plaster_worn/height.png"
+      }
+    },
+    {
+      "id": "ENV-005_plaster_damp",
+      "label": "Semen lembap",
+      "size_px": [
+        512,
+        512
+      ],
+      "tile_m": 2.0,
+      "normal_convention": "OpenGL +Y",
+      "metalness": 0,
+      "files": {
+        "baseColor": "assets/materials/ENV-005_plaster_damp/basecolor.webp",
+        "normal": "assets/materials/ENV-005_plaster_damp/normal.png",
+        "roughness": "assets/materials/ENV-005_plaster_damp/roughness.png",
+        "height": "assets/materials/ENV-005_plaster_damp/height.png"
+      }
+    },
+    {
+      "id": "ENV-008_wood_aged",
+      "label": "Kayu tua",
+      "size_px": [
+        512,
+        512
+      ],
+      "tile_m": 1.4,
+      "normal_convention": "OpenGL +Y",
+      "metalness": 0,
+      "files": {
+        "baseColor": "assets/materials/ENV-008_wood_aged/basecolor.webp",
+        "normal": "assets/materials/ENV-008_wood_aged/normal.png",
+        "roughness": "assets/materials/ENV-008_wood_aged/roughness.png",
+        "height": "assets/materials/ENV-008_wood_aged/height.png"
+      }
+    },
+    {
+      "id": "ENV-009_wood_painted",
+      "label": "Kayu cat terkelupas",
+      "size_px": [
+        512,
+        512
+      ],
+      "tile_m": 1.4,
+      "normal_convention": "OpenGL +Y",
+      "metalness": 0,
+      "files": {
+        "baseColor": "assets/materials/ENV-009_wood_painted/basecolor.webp",
+        "normal": "assets/materials/ENV-009_wood_painted/normal.png",
+        "roughness": "assets/materials/ENV-009_wood_painted/roughness.png",
+        "height": "assets/materials/ENV-009_wood_painted/height.png"
+      }
+    },
+    {
+      "id": "ENV-003_paving",
+      "label": "Paving beton",
+      "size_px": [
+        512,
+        512
+      ],
+      "tile_m": 1.6,
+      "normal_convention": "OpenGL +Y",
+      "metalness": 0,
+      "files": {
+        "baseColor": "assets/materials/ENV-003_paving/basecolor.webp",
+        "normal": "assets/materials/ENV-003_paving/normal.png",
+        "roughness": "assets/materials/ENV-003_paving/roughness.png",
+        "height": "assets/materials/ENV-003_paving/height.png"
+      }
+    },
+    {
+      "id": "ENV-007_roof_terracotta",
+      "label": "Genteng tanah liat",
+      "size_px": [
+        512,
+        512
+      ],
+      "tile_m": 2.0,
+      "normal_convention": "OpenGL +Y",
+      "metalness": 0,
+      "files": {
+        "baseColor": "assets/materials/ENV-007_roof_terracotta/basecolor.webp",
+        "normal": "assets/materials/ENV-007_roof_terracotta/normal.png",
+        "roughness": "assets/materials/ENV-007_roof_terracotta/roughness.png",
+        "height": "assets/materials/ENV-007_roof_terracotta/height.png"
+      }
+    }
+  ],
+  "decals": [
+    {
+      "id": "DEC-001_cracks",
+      "label": "Retakan dinding",
+      "file": "assets/decals/DEC-001_cracks.png",
+      "size_px": [
+        512,
+        512
+      ],
+      "alpha": true
+    },
+    {
+      "id": "DEC-002_moss",
+      "label": "Lumut",
+      "file": "assets/decals/DEC-002_moss.png",
+      "size_px": [
+        512,
+        512
+      ],
+      "alpha": true
+    },
+    {
+      "id": "DEC-003_water_stain",
+      "label": "Noda air",
+      "file": "assets/decals/DEC-003_water_stain.png",
+      "size_px": [
+        512,
+        512
+      ],
+      "alpha": true
+    },
+    {
+      "id": "DEC-004_rust",
+      "label": "Karat",
+      "file": "assets/decals/DEC-004_rust.png",
+      "size_px": [
+        512,
+        512
+      ],
+      "alpha": true
+    }
+  ]
+}

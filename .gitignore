@@ -1,0 +1,10 @@
+node_modules/
+dist/
+public/decoders/
+.DS_Store
+
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example

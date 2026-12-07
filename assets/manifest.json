@@ -1,0 +1,29 @@
+{
+  "characters": {},
+  "props": {
+    "pocong": {
+      "model": "assets/props/misc/pocong.glb",
+      "taskId": "405495e6-1496-458a-b440-e5c726fe2f39"
+    }
+  },
+  "environment": {},
+  "weapons": {},
+  "oriented": {
+    "pocong": {
+      "model": "assets/props/misc/pocong.glb",
+      "sha256": "af9ffa4664997124b145316ed4491004c105f3f3c098b5b3a13c39e3ab32057d",
+      "driver_image_sha256": "1e184dc1fa8a209fd2ad5323cd2eabf391fc0630afb04ea716b306d4224d65f1",
+      "kind": "prop",
+      "category": "misc",
+      "orient_class": "fronted",
+      "pipeline_version": 2,
+      "pipeline_contract": "tesana-oriented-prop-canonical-v1",
+      "tripo_model_version": "P2-20260801",
+      "model_task_id": "b7f36139-9c05-483a-8cb3-10e76151ee2c",
+      "convert_task_id": "405495e6-1496-458a-b440-e5c726fe2f39",
+      "orientation_contract": "tripo-p1-align-image-prop-front-v2",
+      "bake_y_deg": 0,
+      "forward": "+z"
+    }
+  }
+}

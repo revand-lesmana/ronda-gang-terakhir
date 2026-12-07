@@ -1,0 +1,244 @@
+import * as THREE from 'three';
+import { buildWorld } from './world';
+import { loadModels, MODEL_IDS } from './models';
+import { PbrController, type Quality } from './pbr';
+import { Player } from './player';
+import { Anomalies } from './anomalies';
+import { Game } from './game';
+import { Audio } from './audio';
+import { Ambient } from './ambient';
+import { pointAt, ROUTE_LEN, projectRoute } from './map';
+
+async function bootstrap() {
+const startButton = document.getElementById('startBtn') as HTMLButtonElement;
+startButton.disabled = true;
+const models = await loadModels();
+const modelStatus = `GLB ${Object.keys(models).length}/${MODEL_IDS.length}`;
+const $ = (id: string) => document.getElementById(id)!;
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
+renderer.setSize(Math.max(2, innerWidth), Math.max(2, innerHeight));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+$('game').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const NIGHT_BG = new THREE.Color(0x05070d), DAWN_BG = new THREE.Color(0xc8a8a0);
+const NIGHT_FOG = new THREE.Color(0x080a12), DAWN_FOG = new THREE.Color(0xb8b0b4);
+scene.background = NIGHT_BG.clone();
+const fog = new THREE.FogExp2(NIGHT_FOG.getHex(), 0.05);
+scene.fog = fog;
+const camera = new THREE.PerspectiveCamera(70, Math.max(2, innerWidth) / Math.max(2, innerHeight), 0.05, 400);
+scene.add(camera);
+
+const hemi = new THREE.HemisphereLight(0x3a4870, 0x100c08, 0.9);
+scene.add(hemi);
+const moonL = new THREE.DirectionalLight(0x8090c0, 0.35);
+moonL.position.set(-40, 60, -30); scene.add(moonL);
+
+const flash = new THREE.SpotLight(0xfff0d8, 45, 32, 0.42, 0.55, 1.4);
+flash.position.set(0.2, -0.2, 0); camera.add(flash);
+flash.target.position.set(0, -0.15, -1); camera.add(flash.target);
+flash.shadow.mapSize.set(1024, 1024);
+flash.shadow.camera.near = 0.15;
+flash.shadow.camera.far = 32;
+flash.shadow.bias = -0.00015;
+flash.shadow.normalBias = 0.025;
+
+// Optional deterministic scenery for comparisons; default random behaviour remains intact.
+const seedText = new URLSearchParams(location.search).get('worldSeed');
+function buildScenery() {
+  if (seedText === null || !Number.isFinite(Number(seedText))) return buildWorld(scene, models);
+  const original = Math.random;
+  let state = Number(seedText) >>> 0;
+  Math.random = () => { state = (Math.imul(1664525, state) + 1013904223) >>> 0; return state / 4294967296; };
+  try { return buildWorld(scene, models); } finally { Math.random = original; }
+}
+const refs = buildScenery();
+const pbr = new PbrController(scene);
+// Static opaque scenery casts shadows only when the high preset is selected.
+scene.traverse((o) => {
+  if (!(o instanceof THREE.Mesh)) return;
+  o.receiveShadow = o.name === 'ground' || o.name.startsWith('batch_');
+  o.castShadow = ['batch_plaster', 'batch_plasterDamp', 'batch_brick', 'batch_roof', 'batch_wood', 'batch_woodPainted', 'batch_plain', 'batch_leaf', 'batch_model'].includes(o.name);
+});
+const anomalies = new Anomalies(scene, refs);
+const player = new Player(camera);
+const audio = new Audio();
+const game = new Game(player, anomalies);
+const ambient = new Ambient(scene, refs);
+
+const QUALITY = { low: { ratio: 0.85, shadows: false }, balanced: { ratio: 1.25, shadows: false }, high: { ratio: 1.75, shadows: true } } as const;
+let quality: Quality = 'balanced';
+try { const saved = localStorage.getItem('ronda.graphics'); if (saved === 'low' || saved === 'balanced' || saved === 'high') quality = saved; } catch { /* storage can be blocked */ }
+const qualityInputs = [$('qualityIntro'), $('qualityPause')] as HTMLSelectElement[];
+function applyQuality(next: Quality) {
+  quality = next;
+  pbr.setQuality(next);
+  const config = QUALITY[next];
+  const changed = renderer.shadowMap.enabled !== config.shadows;
+  renderer.shadowMap.enabled = config.shadows;
+  flash.castShadow = config.shadows;
+  if (changed) scene.traverse((o) => {
+    if (o instanceof THREE.Mesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.needsUpdate = true;
+  });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, config.ratio));
+  renderer.setSize(Math.max(2, innerWidth), Math.max(2, innerHeight));
+  qualityInputs.forEach((input) => { input.value = next; });
+  try { localStorage.setItem('ronda.graphics', next); } catch { /* optional */ }
+}
+qualityInputs.forEach((input) => input.addEventListener('change', () => applyQuality(input.value as Quality)));
+applyQuality(quality);
+ambient.onMeow = (pan, vol) => audio.meow(pan, vol);
+game.onBoard = (n) => refs.boardDraw(n);
+
+let paused = true, started = false, ending = false, dawn = 0;
+const hintEl = $('hint');
+let hintT = 0;
+function hint(t: string, dur = 4) { hintEl.textContent = t; hintEl.style.opacity = '1'; hintT = dur; }
+game.onHint = (t) => hint(t);
+game.onEnding = () => { ending = true; audio.setMorning(true); };
+player.onStep = () => audio.step(player.run);
+
+/* Wrong call: flashlight and streetlights stutter, the edges close in, a whisper is heard. Same for every kind of mistake. */
+const SPOOK_DUR = 3.2, FLASH_BASE = 45;
+const spookEl = $('spook');
+let spookT = 0;
+game.onWrong = () => { spookT = SPOOK_DUR; audio.whisper(); };
+function clearSpook() {
+  spookT = 0; ambient.spook = 1; flash.intensity = FLASH_BASE; spookEl.style.opacity = '0';
+  if (!ending) hemi.intensity = 0.9;
+}
+function updateSpook(dt: number) {
+  if (spookT <= 0) return;
+  spookT = Math.max(0, spookT - dt);
+  if (spookT === 0) { clearSpook(); return; }
+  const e = SPOOK_DUR - spookT;
+  const fade = Math.min(1, spookT / 1.2);
+  const h = Math.abs(Math.sin(Math.floor(e * 17) * 12.9898) * 43758.5453) % 1;
+  let k = e < 0.1 ? 1 : h < 0.5 ? 0.04 + h * 0.5 : 0.55 + h * 0.45;
+  if (e > 0.5 && e < 0.85) k = 0.02;           // one short blackout
+  k = 1 - (1 - k) * fade;
+  ambient.spook = k;
+  flash.intensity = FLASH_BASE * k;
+  if (!ending) hemi.intensity = 0.9 * (0.5 + 0.5 * k);
+  spookEl.style.opacity = String(Math.min(1, e / 0.3) * fade * (0.6 + 0.4 * Math.sin(e * 5)));
+}
+
+const START = { x: 2, z: 0, yaw: -Math.PI / 2 };
+player.reset(START.x, START.z, START.yaw);
+game.prepareRound();
+
+const lock = () => { renderer.domElement.requestPointerLock()?.catch?.(() => {}); };
+startButton.disabled = false;
+$('startBtn').onclick = () => { audio.start(); started = true; paused = false; $('intro').classList.add('hidden'); lock(); hint('Senter menyala. Tekan F untuk mematikan atau menyalakannya.', 5); };
+$('resumeBtn').onclick = () => { audio.start(); paused = false; $('pause').classList.add('hidden'); lock(); };
+$('restartBtn').onclick = () => restart();
+renderer.domElement.addEventListener('click', () => { if (started && !paused && !document.pointerLockElement) lock(); });
+document.addEventListener('pointerlockchange', () => {
+  if (!document.pointerLockElement && started && !paused && !($('end').classList.contains('hidden') === false)) {
+    paused = true; $('pause').classList.remove('hidden');
+  }
+});
+addEventListener('keydown', (e) => {
+  if (e.code === 'KeyF' && !e.repeat && started && !paused) { flash.visible = !flash.visible; audio.click(); }
+  if (e.code === 'Escape' && paused && started && $('end').classList.contains('hidden')) $('resumeBtn').click();
+});
+
+function restart() {
+  ending = false; dawn = 0; clearSpook();
+  $('end').classList.add('hidden'); ($('end') as HTMLElement).style.background = '';
+  player.reset(START.x, START.z, START.yaw); ambient.resetCat();
+  game.restart();
+  audio.setMorning(false);
+  applyDawn(0);
+  paused = false; started = true; lock();
+}
+
+const tmpC = new THREE.Color();
+const DAWN_HEMI = new THREE.Color(0xffe0d0), DAWN_MOON = new THREE.Color(0xffc8a0);
+function applyDawn(k: number) {
+  (scene.background as THREE.Color).copy(NIGHT_BG).lerp(DAWN_BG, k);
+  fog.color.copy(NIGHT_FOG).lerp(DAWN_FOG, k);
+  fog.density = 0.05 - 0.032 * k;
+  hemi.intensity = 0.9 + 2.2 * k;
+  hemi.color.copy(tmpC.set(0x3a4870)).lerp(DAWN_HEMI, k);
+  moonL.intensity = 0.35 + 1.4 * k; moonL.color.set(0x8090c0).lerp(DAWN_MOON, k);
+  for (const l of refs.lamps) l.userData.dawnF = 1 - k * 0.85;
+  const stars = scene.getObjectByName('stars') as THREE.Points; (stars.material as THREE.PointsMaterial).opacity = 1 - k; (stars.material as THREE.PointsMaterial).transparent = true;
+}
+
+addEventListener('resize', () => { if (innerWidth < 2 || innerHeight < 2) return; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setPixelRatio(Math.min(devicePixelRatio, QUALITY[quality].ratio)); renderer.setSize(innerWidth, innerHeight); });
+
+function stepSim(dt: number) {
+  player.update(dt);
+  game.update(dt);
+  updateSpook(dt);
+  audio.update(dt, Math.hypot(player.pos.x - refs.tvPos.x, player.pos.z - refs.tvPos.z));
+  ambient.update(dt, { x: player.pos.x, z: player.pos.z, yaw: player.yaw, running: player.run, moving: player.moving }, flash.visible);
+  audio.setBuzz(ambient.buzz);
+  if (ending && dawn < 1) {
+    dawn = Math.min(1, dawn + dt / 14); applyDawn(dawn);
+    if (dawn > 0.45 && $('end').classList.contains('hidden')) {
+      $('end').classList.remove('hidden');
+      requestAnimationFrame(() => (($('end') as HTMLElement).style.background = 'rgba(255,236,214,.55)'));
+      document.exitPointerLock();
+    }
+  }
+}
+
+let last = performance.now(), lastRender = -Infinity;
+const perfEl = $('perf');
+const showPerf = new URLSearchParams(location.search).has('perf');
+perfEl.hidden = !showPerf;
+let rendered = 0, perfStart = last;
+function frame(now: number) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!paused) stepSim(dt);
+  if (hintT > 0) { hintT -= dt; if (hintT <= 0) hintEl.style.opacity = '0'; }
+  // Menus remain responsive while reducing GPU work; active play is uncapped.
+  if (!document.hidden && (!paused || now - lastRender >= 1000 / 12)) {
+    if (paused) player.update(0);
+    renderer.render(scene, camera);
+    lastRender = now;
+    rendered++;
+  }
+  if (showPerf && now - perfStart >= 1000) {
+    const fps = Math.round(rendered * 1000 / (now - perfStart));
+    const info = renderer.info.render;
+    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}`;
+    perfStart = now; rendered = 0;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// Test hooks: drive the player physically along the road (no teleporting).
+(window as any).__ronda = {
+  game, player, anomalies, ambient, refs, ROUTE_LEN,
+  /** walk to arc length `s` along the loop, physically, simulating dt steps */
+  walkTo(targetS: number, maxSteps = 20000) {
+    const dt = 1 / 60;
+    for (let i = 0; i < maxSteps; i++) {
+      const pr = (window as any).__ronda.proj();
+      if (Math.abs(pr.s - targetS) < 0.3 && pr.dist < 0.8) break;
+      const ahead = pointAt(pr.s + Math.sign(targetS - pr.s) * Math.min(2, Math.abs(targetS - pr.s)));
+      player.autoDir = new THREE.Vector2(ahead.x - player.pos.x, ahead.z - player.pos.z);
+      stepSim(dt);
+    }
+    player.autoDir = null;
+  },
+  walkToPoint(x: number, z: number, steps = 600) {
+    for (let i = 0; i < steps; i++) { player.autoDir = new THREE.Vector2(x - player.pos.x, z - player.pos.z); if (player.autoDir.length() < 0.2) break; stepSim(1 / 60); }
+    player.autoDir = null;
+  },
+  sim(sec: number) { for (let i = 0; i < sec * 60; i++) stepSim(1 / 60); },
+  proj: () => { const m = (window as any).__rondaProj; return m(player.pos.x, player.pos.z); },
+  start() { $('startBtn').click(); },
+  restart,
+};
+(window as any).__rondaProj = projectRoute;
+
+}
+void bootstrap().catch(error => { console.error('[RONDA startup]',error); const intro = document.getElementById('intro'); if (intro) { const msg = document.createElement('p'); msg.textContent = 'Gagal memulai game. Muat ulang halaman atau coba ?legacyModels=1.'; intro.appendChild(msg); } });

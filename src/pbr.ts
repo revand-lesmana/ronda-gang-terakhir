@@ -1,0 +1,164 @@
+import * as THREE from 'three';
+import { GROUND } from './textures';
+import { ROUTE, SPURS, PLAZA, ROAD_HALF } from './map';
+
+export type Quality = 'low' | 'balanced' | 'high';
+const ROOT = 'assets/';
+const loader = new THREE.TextureLoader();
+const SURFACES = {
+  plaster: 'ENV-004_plaster_worn', plasterDamp: 'ENV-005_plaster_damp',
+  wood: 'ENV-008_wood_aged', woodPainted: 'ENV-009_wood_painted',
+  roof: 'ENV-007_roof_terracotta',
+} as const;
+const GROUND_IDS = ['ENV-001_asphalt_dry', 'ENV-002_asphalt_damp', 'ENV-003_paving'] as const;
+export const DECALS = ['DEC-001_cracks', 'DEC-002_moss', 'DEC-003_water_stain', 'DEC-004_rust'] as const;
+export const TILE: Record<string, number> = { plaster: 2, plasterDamp: 2, wood: 1.4, woodPainted: 1.4, roof: 2 };
+type Maps = { base: THREE.Texture; normal: THREE.Texture; rough: THREE.Texture };
+type GroundMaps = Pick<Maps, 'base' | 'rough'>;
+const cache = new Map<string, Promise<Maps>>();
+function load(path: string, color: boolean, repeat = true) {
+  return loader.loadAsync(ROOT + path).then(t => {
+    t.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.wrapS = t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+    t.anisotropy = 4;
+    return t;
+  });
+}
+function maps(id: string): Promise<Maps> {
+  let p = cache.get(id);
+  if (!p) {
+    p = (async () => {
+      const results = await Promise.allSettled([
+        load(`materials/${id}/basecolor.webp`, true),
+        load(`materials/${id}/normal.png`, false),
+        load(`materials/${id}/roughness.png`, false),
+      ]);
+      if (results.some(r => r.status === 'rejected')) {
+        for (const r of results) if (r.status === 'fulfilled') r.value.dispose();
+        throw new Error(`Incomplete PBR material: ${id}`);
+      }
+      const values = results.map(r => (r as PromiseFulfilledResult<THREE.Texture>).value);
+      return { base: values[0], normal: values[1], rough: values[2] };
+    })();
+    cache.set(id, p);
+    p.catch(() => { cache.delete(id); });
+  }
+  return p;
+}
+
+// Identical world bounds, road width, paths and plaza as the existing painted ground.
+// Red = road coverage, green = plaza coverage. No gameplay geometry or colliders.
+export function createGroundMask() {
+  const s = 2048;
+  const c = document.createElement('canvas'); c.width = c.height = s;
+  const g = c.getContext('2d')!;
+  const kx = s / (GROUND.maxX - GROUND.minX), kz = s / (GROUND.maxZ - GROUND.minZ);
+  const x = (v: number) => (v - GROUND.minX) * kx;
+  const z = (v: number) => (v - GROUND.minZ) * kz;
+  g.fillStyle = '#000'; g.fillRect(0, 0, s, s);
+  g.strokeStyle = '#f00'; g.lineCap = g.lineJoin = 'round'; g.lineWidth = ROAD_HALF * 2 * kx;
+  for (const route of [ROUTE, ...SPURS]) {
+    g.beginPath(); route.forEach((p, i) => i ? g.lineTo(x(p.x), z(p.z)) : g.moveTo(x(p.x), z(p.z))); g.stroke();
+  }
+  g.fillStyle = '#0f0';
+  g.fillRect(x(PLAZA.minX), z(PLAZA.minZ), (PLAZA.maxX - PLAZA.minX) * kx, (PLAZA.maxZ - PLAZA.minZ) * kz);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4;
+  return t;
+}
+
+async function groundMaps(id: string): Promise<GroundMaps> {
+  const results = await Promise.allSettled([load(`materials/${id}/basecolor.webp`, true), load(`materials/${id}/roughness.png`, false)]);
+  if (results.some(r => r.status === 'rejected')) {
+    for (const r of results) if (r.status === 'fulfilled') r.value.dispose();
+    throw new Error(`Incomplete ground material: ${id}`);
+  }
+  const values = results.map(r => (r as PromiseFulfilledResult<THREE.Texture>).value);
+  return {base:values[0],rough:values[1]};
+}
+
+function groundMaterial(fallback: THREE.MeshPhongMaterial, textures: GroundMaps[]) {
+  const [dry, damp, paving] = textures;
+  const mask = createGroundMask();
+  const m = new THREE.MeshStandardMaterial({map: fallback.map, roughness: .95, metalness: 0});
+  // Keep the original ground as base and blend high-frequency tiled surfaces only inside road/plaza.
+  // Ground uses color + roughness; normal detail is deferred to a verified shader iteration.
+  m.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, {
+      rondaMask: {value: mask}, rondaDry: {value: dry.base}, rondaDamp: {value: damp.base}, rondaPaving: {value: paving.base},
+      rondaDryR: {value: dry.rough}, rondaDampR: {value: damp.rough}, rondaPavingR: {value: paving.rough},
+    });
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+      uniform sampler2D rondaMask, rondaDry, rondaDamp, rondaPaving, rondaDryR, rondaDampR, rondaPavingR;
+      float rondaWet(vec2 uv) { return smoothstep(.20,.75,.5+.25*sin(uv.x*47.+uv.y*23.)+.25*sin(uv.y*71.-uv.x*31.)); }
+    `).replace('#include <map_fragment>', `#include <map_fragment>
+      vec2 rondaUV = vMapUv;
+      vec2 rondaMetres = rondaUV * vec2(106.0,106.0);
+      vec2 rondaWeights = texture2D(rondaMask, rondaUV).rg;
+      float rondaDampWeight = rondaWet(rondaUV);
+      vec3 rondaRoad = mix(texture2D(rondaDry,rondaMetres/2.).rgb, texture2D(rondaDamp,rondaMetres/2.).rgb, rondaDampWeight);
+      vec3 rondaPlaza = texture2D(rondaPaving,rondaMetres/1.6).rgb;
+      diffuseColor.rgb = mix(diffuseColor.rgb, mix(rondaRoad,rondaRoad*diffuseColor.rgb*4.,.18), rondaWeights.r*.83);
+      diffuseColor.rgb = mix(diffuseColor.rgb,rondaPlaza,rondaWeights.g*.83);
+    `).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      float rondaRoadR = mix(texture2D(rondaDryR,rondaMetres/2.).g, texture2D(rondaDampR,rondaMetres/2.).g,rondaDampWeight);
+      roughnessFactor = mix(roughnessFactor,rondaRoadR,rondaWeights.r);
+      roughnessFactor = mix(roughnessFactor,texture2D(rondaPavingR,rondaMetres/1.6).g,rondaWeights.g);
+    `);
+  };
+  m.customProgramCacheKey = () => 'ronda-ground-mask-v02';
+  return m;
+}
+
+// Swap only materials, not meshes. Low retains baseline; failed loads retain original material.
+export class PbrController {
+  private quality: Quality = 'low';
+  private started = false;
+  private slots: { mesh: THREE.Mesh; old: THREE.Material; next?: THREE.Material; decal: boolean }[] = [];
+  private failures: string[] = [];
+  private pending = 0;
+  constructor(scene: THREE.Scene) {
+    scene.traverse(o => {
+      if (!(o instanceof THREE.Mesh) || Array.isArray(o.material)) return;
+      const key = o.name.replace(/^batch_/, '');
+      if (o.name === 'ground' || key in SURFACES || o.name.startsWith('batch_decal_')) {
+        this.slots.push({mesh: o, old: o.material, decal: o.name.startsWith('batch_decal_')});
+      }
+    });
+  }
+  get status() { return this.pending ? `PBR loading (${this.pending})` : this.failures.length ? `PBR fallback (${this.failures.length})` : this.started ? 'PBR assets ready' : 'PBR standby'; }
+  setQuality(q: Quality) {
+    this.quality = q;
+    if (q !== 'low' && !this.started) { this.started = true; for (const slot of this.slots) void this.prepare(slot); }
+    this.apply();
+  }
+  private apply() {
+    for (const s of this.slots) {
+      const enabled = this.quality !== 'low' && !!s.next;
+      if (s.decal) s.mesh.visible = enabled;
+      s.mesh.material = enabled ? s.next! : s.old;
+    }
+  }
+  private async prepare(s: typeof this.slots[number]) {
+    this.pending++;
+    try {
+      const key = s.mesh.name.replace(/^batch_/, '');
+      if (s.decal) {
+        const i = Number(key.slice('decal_'.length));
+        s.next = new THREE.MeshStandardMaterial({map: await load(`decals/${DECALS[i]}.png`, true, false), transparent:true, alphaTest:.05, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-1, roughness:.96, metalness:0});
+      } else if (s.mesh.name === 'ground') {
+        const results = await Promise.allSettled(GROUND_IDS.map(groundMaps));
+        if (results.some(r => r.status === 'rejected')) {
+          for (const r of results) if (r.status === 'fulfilled') { r.value.base.dispose(); r.value.rough.dispose(); }
+          throw new Error('Incomplete road/plaza texture sets');
+        }
+        s.next = groundMaterial(s.old as THREE.MeshPhongMaterial, results.map(r => (r as PromiseFulfilledResult<GroundMaps>).value));
+      } else {
+        const t = await maps(SURFACES[key as keyof typeof SURFACES]);
+        for (const map of [t.base,t.normal,t.rough]) map.repeat.setScalar(1 / TILE[key]);
+        // Vertex tint kept; original tinted geometry intentionally unchanged.
+        s.next = new THREE.MeshStandardMaterial({map:t.base, normalMap:t.normal, roughnessMap:t.rough, normalScale:new THREE.Vector2(.65,.65), roughness:1, metalness:0, vertexColors:true});
+      }
+    } catch (e) { this.failures.push(s.mesh.name); console.warn('[RONDA PBR] using fallback:',s.mesh.name,e); }
+    finally { this.pending--; this.apply(); }
+  }
+}

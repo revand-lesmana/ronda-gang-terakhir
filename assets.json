@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "game": "game-20261030-2c7af648",
+  "sources": {
+    "generated": "made for this game by Tesana's AI generators",
+    "library": "taken from Tesana's asset library",
+    "uploaded": "uploaded by your team",
+    "project": "written in the project (by the game's code or by hand); no generation record"
+  },
+  "counts": {
+    "generated": 7,
+    "library": 0,
+    "uploaded": 0,
+    "project": 2
+  },
+  "assets": [
+    {
+      "path": "assets/manifest.json",
+      "kind": "data",
+      "bytes": 932,
+      "source": "project",
+      "role": "asset manifest"
+    },
+    {
+      "path": "assets/props/misc/pocong.glb",
+      "kind": "model",
+      "bytes": 287816,
+      "source": "generated",
+      "role": "prop",
+      "prompt": "Indonesian pocong ghost: a human body fully wrapped in a white burial shroud cloth tied with knots at the top of the head, at the neck and at the feet, pale grey face visible in an opening, standing upright, dirty off-white cloth. Full body, tall slim upright figure, single standing character."
+    },
+    {
+      "path": "assets/ui/app_icon.webp",
+      "kind": "image",
+      "bytes": 88354,
+      "source": "generated",
+      "role": "store art"
+    },
+    {
+      "path": "assets/ui/banner.webp",
+      "kind": "image",
+      "bytes": 148424,
+      "source": "generated",
+      "role": "store art"
+    },
+    {
+      "path": "assets/ui/cover.webp",
+      "kind": "image",
+      "bytes": 144410,
+      "source": "generated",
+      "role": "store art"
+    },
+    {
+      "path": "assets/ui/cover_sm.webp",
+      "kind": "image",
+      "bytes": 46884,
+      "source": "generated",
+      "role": "store art"
+    },
+    {
+      "path": "assets/ui/input.json",
+      "kind": "data",
+      "bytes": 17,
+      "source": "project"
+    },
+    {
+      "path": "assets/ui/title_poster.webp",
+      "kind": "image",
+      "bytes": 26922,
+      "source": "generated",
+      "role": "store art"
+    },
+    {
+      "path": "assets/ui/title_poster_sm.webp",
+      "kind": "image",
+      "bytes": 4404,
+      "source": "generated",
+      "role": "store art"
+    }
+  ]
+}

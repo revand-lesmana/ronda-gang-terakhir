@@ -1,0 +1,121 @@
+{
+  "house_facade": {
+    "file": "assets/models/phase3/house_facade.glb",
+    "triangles": 228,
+    "bounds_m": [
+      [
+        -3.005,
+        0.32,
+        -0.035
+      ],
+      [
+        3.005,
+        2.948,
+        0.145
+      ]
+    ],
+    "bytes": 8260
+  },
+  "pos_ronda": {
+    "file": "assets/models/phase3/pos_ronda.glb",
+    "triangles": 3308,
+    "bounds_m": [
+      [
+        -2.5,
+        0.0,
+        -1.728
+      ],
+      [
+        2.5,
+        3.54,
+        1.728
+      ]
+    ],
+    "bytes": 101856
+  },
+  "scooter": {
+    "file": "assets/models/phase3/scooter.glb",
+    "triangles": 2552,
+    "bounds_m": [
+      [
+        -0.405,
+        0.0,
+        -0.94
+      ],
+      [
+        0.405,
+        1.305,
+        0.94
+      ]
+    ],
+    "bytes": 69192
+  },
+  "plastic_chair": {
+    "file": "assets/models/phase3/plastic_chair.glb",
+    "triangles": 312,
+    "bounds_m": [
+      [
+        -0.248,
+        0.013,
+        -0.255
+      ],
+      [
+        0.248,
+        0.852,
+        0.228
+      ]
+    ],
+    "bytes": 10276
+  },
+  "bakso_cart": {
+    "file": "assets/models/phase3/bakso_cart.glb",
+    "triangles": 1608,
+    "bounds_m": [
+      [
+        -0.71,
+        -0.005,
+        -0.445
+      ],
+      [
+        1.8,
+        2.0,
+        0.445
+      ]
+    ],
+    "bytes": 44884
+  },
+  "banana_tree": {
+    "file": "assets/models/phase3/banana_tree.glb",
+    "triangles": 792,
+    "bounds_m": [
+      [
+        -1.591,
+        -0.003,
+        -1.451
+      ],
+      [
+        1.501,
+        3.346,
+        1.831
+      ]
+    ],
+    "bytes": 25600
+  },
+  "fruit_tree": {
+    "file": "assets/models/phase3/fruit_tree.glb",
+    "triangles": 1728,
+    "bounds_m": [
+      [
+        -2.505,
+        0.0,
+        -2.093
+      ],
+      [
+        2.443,
+        5.147,
+        2.348
+      ]
+    ],
+    "bytes": 47536
+  }
+}

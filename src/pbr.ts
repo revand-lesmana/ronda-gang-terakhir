@@ -122,6 +122,7 @@ export class PbrController {
   private slots: { mesh: THREE.Mesh; old: THREE.Material; next?: THREE.Material; decal: boolean }[] = [];
   private failures: string[] = [];
   private pending = 0;
+  private ready: Promise<void> = Promise.resolve();
   private shared = new Map<string, Promise<THREE.Material>>();
   constructor(scene: THREE.Scene, private weather = false, private upgrade = false) {
     scene.traverse(o => {
@@ -135,9 +136,13 @@ export class PbrController {
   get status() { return this.pending ? `PBR loading (${this.pending})` : this.failures.length ? `PBR fallback (${this.failures.length})` : this.started ? 'PBR assets ready' : 'PBR standby'; }
   setQuality(q: Quality) {
     this.quality = q;
-    if (q !== 'low' && !this.started) { this.started = true; for (const slot of this.slots) void this.prepare(slot); }
+    if (q !== 'low' && !this.started) {
+      this.started = true;
+      this.ready = Promise.all(this.slots.map(slot => this.prepare(slot))).then(() => undefined);
+    }
     this.apply();
   }
+  whenReady(): Promise<void> { return this.ready; }
   private apply() {
     for (const s of this.slots) {
       const enabled = this.quality !== 'low' && !!s.next;

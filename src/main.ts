@@ -126,7 +126,10 @@ function applyQuality(next: Quality) {
   qualityInputs.forEach((input) => { input.value = next; });
   try { localStorage.setItem('ronda.graphics', next); } catch { /* optional */ }
 }
-qualityInputs.forEach((input) => input.addEventListener('change', () => applyQuality(input.value as Quality)));
+qualityInputs.forEach((input) => input.addEventListener('change', () => {
+  applyQuality(input.value as Quality);
+  requestWarmup();
+}));
 applyQuality(quality);
 const controlPairs = ['Intro', 'Pause'].map(s => ({
   range: $('sens' + s) as HTMLInputElement,
@@ -201,7 +204,66 @@ player.reset(START.x, START.z, START.yaw);
 game.prepareRound();
 
 const lock = () => { renderer.domElement.requestPointerLock()?.catch?.(() => {}); };
-startButton.disabled = false;
+// Precompile the actual ON/OFF lighting variants after PBR material swaps.
+const resumeButton = $('resumeBtn') as HTMLButtonElement;
+const startLabel = startButton.textContent;
+let warmupRunning = false, warmupRevision = 0;
+let warmupStatus = params.get('warmup') === '0' ? 'disabled' : 'pending';
+let warmupMs = 0;
+function requestWarmup() {
+  warmupRevision++;
+  if (warmupRunning) return;
+  if (params.get('warmup') === '0') { startButton.disabled = false; return; }
+  warmupRunning = true;
+  startButton.disabled = true;
+  resumeButton.disabled = true;
+  startButton.textContent = 'Menyiapkan pencahayaan...';
+  void (async () => {
+    const begin = performance.now();
+    try {
+      let revision: number;
+      do {
+        revision = warmupRevision;
+        warmupStatus = 'warming';
+        if (quality !== 'low') await pbr.whenReady();
+        if (revision !== warmupRevision) continue;
+        const wasVisible = flash.visible;
+        const wasAutoUpdate = renderer.shadowMap.autoUpdate;
+        try {
+          player.update(0);
+          sky?.follow(camera.position);
+          // compileAsync prepares programs; real renders also initialize textures,
+          // shadow targets and draw-time shader variants under the menu overlay.
+          for (const on of [true, false]) {
+            flash.visible = on;
+            renderer.shadowMap.autoUpdate = on && renderer.shadowMap.enabled;
+            await renderer.compileAsync(scene, camera);
+            if (revision !== warmupRevision) break;
+            renderer.render(scene, camera);
+          }
+        } finally {
+          flash.visible = wasVisible;
+          renderer.shadowMap.autoUpdate = wasAutoUpdate;
+        }
+        // Restore the real visible scene before enabling gameplay.
+        if (revision === warmupRevision) {
+          if (flash.visible && renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
+          renderer.render(scene, camera);
+        }
+      } while (revision !== warmupRevision);
+      warmupStatus = 'ready';
+    } catch (error) {
+      warmupStatus = 'fallback';
+      console.warn('[RONDA flashlight warmup]', error);
+    } finally {
+      warmupMs = performance.now() - begin;
+      warmupRunning = false;
+      startButton.textContent = startLabel;
+      startButton.disabled = false;
+      resumeButton.disabled = false;
+    }
+  })();
+}
 $('startBtn').onclick = () => { audio.start(); started = true; paused = false; $('intro').classList.add('hidden'); lock(); hint('Senter menyala. Tekan F untuk mematikan atau menyalakannya.', 5); };
 $('resumeBtn').onclick = () => { audio.start(); paused = false; $('pause').classList.add('hidden'); lock(); };
 $('restartBtn').onclick = () => restart();
@@ -212,7 +274,11 @@ document.addEventListener('pointerlockchange', () => {
   }
 });
 addEventListener('keydown', (e) => {
-  if (e.code === 'KeyF' && !e.repeat && started && !paused) { flash.visible = !flash.visible; audio.click(); }
+  if (e.code === 'KeyF' && !e.repeat && started && !paused) {
+    flash.visible = !flash.visible;
+    audio.click();
+    if (showPerf) { toggleSamples = 2; toggleFrameMs = 0; toggleCount++; }
+  }
   if (e.code === 'Escape' && paused && started && $('end').classList.contains('hidden')) $('resumeBtn').click();
 });
 
@@ -267,12 +333,23 @@ perfEl.hidden = !showPerf;
 let rendered = 0, perfStart = last;
 let activeFrames = 0, activeSince = last;
 let sampling = false;
+// Raw RAF intervals (not capped simulation dt), last 240 active frames.
+const frameTimes: number[] = [];
+let lastGameplayFrame: number | null = null;
+let toggleSamples = 0, toggleFrameMs = 0, toggleCount = 0;
+function frameStats() {
+  if (!frameTimes.length) return 'frame -- ms | 1% low --';
+  const slow = [...frameTimes].sort((a, b) => b - a);
+  const count = Math.max(1, Math.ceil(slow.length * .01));
+  const low = 1000 / (slow.slice(0, count).reduce((sum, ms) => sum + ms, 0) / count);
+  return `frame ${frameTimes[frameTimes.length - 1].toFixed(1)} ms | max ${slow[0].toFixed(1)} ms | 1% low ${Math.round(low)} FPS`;
+}
 function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (!paused) stepSim(dt);
   if (hintT > 0) { hintT -= dt; if (hintT <= 0) hintEl.style.opacity = '0'; }
   // Menus remain responsive while reducing GPU work; active play is uncapped.
-  if (!document.hidden && (!paused || now - lastRender >= 1000 / 12)) {
+  if (!warmupRunning && !document.hidden && (!paused || now - lastRender >= 1000 / 12)) {
     if (paused) player.update(0);
     if (contacts) contacts.updateCat(ambient.catPos, dawn);
     sky?.follow(camera.position);
@@ -282,6 +359,22 @@ function frame(now: number) {
     renderer.render(scene, camera);
     lastRender = now;
     rendered++;
+  }
+  if (showPerf) {
+    if (paused || document.hidden || warmupRunning) {
+      lastGameplayFrame = null; frameTimes.length = 0; toggleSamples = 0;
+    } else {
+      if (lastGameplayFrame !== null) {
+        const ms = now - lastGameplayFrame;
+        if (ms > 0) {
+          frameTimes.push(ms);
+          if (frameTimes.length > 240) frameTimes.shift();
+          // Include the following interval: synchronous render work may delay it.
+          if (toggleSamples > 0) { toggleFrameMs = Math.max(toggleFrameMs, ms); toggleSamples--; }
+        }
+      }
+      lastGameplayFrame = now;
+    }
   }
   // Sample only uninterrupted, visible gameplay; never menu FPS or a hidden tab.
   if (paused || document.hidden) { sampling = false; activeFrames = 0; activeSince = now; scale.clearSamples(); }
@@ -298,16 +391,19 @@ function frame(now: number) {
   if (showPerf && now - perfStart >= 1000) {
     const fps = Math.round(rendered * 1000 / (now - perfStart));
     const info = renderer.info.render;
-    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : upgrade ? 'v0.7 assets' : weather ? 'v0.6 weathered' : 'v0.5 cinematic'} | ${scale.ratio.toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}${upgrade ? ` | detail LOD ${detailLOD.visible}/${detailLOD.total}` : ''}`;
+    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : upgrade ? 'v0.7.1 polish' : weather ? 'v0.6 weathered' : 'v0.5 cinematic'} | ${scale.ratio.toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}${upgrade ? ` | detail LOD ${detailLOD.visible}/${detailLOD.total}` : ''}`;
+    perfEl.textContent += `\n${frameStats()}\nF #${toggleCount}: ${toggleCount ? toggleFrameMs.toFixed(1) + ' ms peak' : '--'} | warmup ${warmupStatus} ${Math.round(warmupMs)} ms`;
     perfStart = now; rendered = 0;
   }
   requestAnimationFrame(frame);
 }
+requestWarmup();
 requestAnimationFrame(frame);
 
 // Test hooks: drive the player physically along the road (no teleporting).
 (window as any).__ronda = {
   game, player, anomalies, ambient, refs, ROUTE_LEN,
+  perfStats: () => ({ warmupStatus, warmupMs, toggleCount, toggleFrameMs, frameTimes: [...frameTimes] }),
   visualStats: () => ({ classic, weather, spatial, upgrade, lod: detailLOD.visible, quality, ratio: scale.ratio, adaptive: adaptiveEnabled, contacts: contacts?.count ?? 0 }),
   /** walk to arc length `s` along the loop, physically, simulating dt steps */
   walkTo(targetS: number, maxSteps = 20000) {

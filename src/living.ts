@@ -119,14 +119,14 @@ export function decorateLiving(scene:THREE.Scene,B:Batcher,mats:Record<string,TH
     const {h,p}=chosen[i],z=h.d/2,side=h.style%2?1:-1,x=side*(h.w/2-.62);
     if(h.occupied)sources.push({x:p.x,z:p.z});
     sign(B,h,4+i%4,h.doorX,2.28,.23,.21);
-    if(i%4===0)sign(B,h,i%4,-side*(h.w/2-.48),1.83,.43,.53);
+    if(i%4===0)sign(B,h,Math.floor(i/4)%4,-side*(h.w/2-.48),1.83,.43,.53);
     utility(B,h,-side);
     if(h.occupied){
       box(B,'archTrim',0x49433a,h.base,.16,.12,.13,h.doorX,2.35,z+.10);
       box(B,'plain',0xd0aa72,h.base,.10,.065,.055,h.doorX,2.30,z+.185);
     }
     // Opposite the existing porch prop. Check endpoints of every larger item.
-    const other=-side*(h.w/2-.78),pz=z+.80;
+    const other=side*(h.w/2-.78),bikeX=side*(h.w/2-1.04),pz=z+.80;
     const ok=(xx:number,zz:number)=>{const v=at(h,xx,0,zz);return safe(v.x,v.z);};
     if(i%3===0&&cloth.length<18&&ok(other-.65,pz)&&ok(other+.65,pz)){
       rod(B,'archTrim',0x575953,h.base,new THREE.Vector3(other-.65,1.88,pz),new THREE.Vector3(other+.65,1.88,pz),.009);
@@ -135,8 +135,8 @@ export function decorateLiving(scene:THREE.Scene,B:Batcher,mats:Record<string,TH
         cloth.push({matrix:mat(h.base,other+(k-1)*.43,1.86,pz,0,0,0,width,height,1),color:[0x8f796a,0x677d87,0xb5b19c,0x675d74][(i+k)%4]});
       }
       for(const s of [-1,1])rod(B,'archTrim',0x7c7d70,h.base,new THREE.Vector3(other+s*.65,.17,pz),new THREE.Vector3(other+s*.65,1.88,pz),.018);
-    } else if(i%5===1&&ok(other-.82,pz)&&ok(other+.82,pz)&&Math.abs(other)+.82<h.w/2){
-      bicycle(B,mat(h.base,other,.16,pz,0,.12));
+    } else if(i%5===1&&ok(bikeX-.82,pz)&&ok(bikeX+.82,pz)&&Math.abs(bikeX)+.82<h.w/2){
+      bicycle(B,mat(h.base,bikeX,.16,pz,0,.12));
     } else if(ok(other,pz)) household(B,h,other,pz,i%2);
     for(let j=0;j<6;j++){
       const xx=x+(j%3-1)*.13,zz=z+1.62+(j%2)*.10;

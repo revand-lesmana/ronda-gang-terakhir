@@ -6,6 +6,11 @@ export class Audio {
   private morning!: GainNode;  // dawn ambience bus
   private verb!: ConvolverNode;
   private tv!: GainNode;
+  private tvPan!: StereoPannerNode;
+  private house!: GainNode;
+  private housePan!: StereoPannerNode;
+  private houseFilter!: BiquadFilterNode;
+  private transientRoutes = new WeakMap<StereoPannerNode,GainNode[]>();
   private buzzG!: GainNode;
   private noise!: AudioBuffer;
   private timers: Record<string, number> = { bark: 8, moto: 20, kent: 30, rustle: 4, bird: 1, cricket: 0 };
@@ -32,9 +37,15 @@ export class Audio {
     const wind = this.loopNoise('lowpass', 380, 0.7, 0.08, this.amb);
     const lfo = C.createOscillator(); lfo.frequency.value = 0.07; const lg = C.createGain(); lg.gain.value = 0.05; lfo.connect(lg); lg.connect(wind.gain); lfo.start();
     // faint TV: babble-ish band noise with syllabic modulation
-    this.tv = C.createGain(); this.tv.gain.value = 0; this.tv.connect(this.amb);
+    this.tv = C.createGain(); this.tv.gain.value = 0;
+    this.tvPan=C.createStereoPanner(); this.tv.connect(this.tvPan); this.tvPan.connect(this.amb);
     const tvn = this.loopNoise('bandpass', 1100, 1.2, 1, this.tv);
     const syl = C.createOscillator(); syl.type = 'square'; syl.frequency.value = 5.3; const sg = C.createGain(); sg.gain.value = 0.5; syl.connect(sg); sg.connect(tvn.gain); syl.start();
+    // A single quiet, muffled house ambience voice, reused for the nearest occupied house.
+    this.house=C.createGain(); this.house.gain.value=0;
+    this.housePan=C.createStereoPanner(); this.house.connect(this.housePan); this.housePan.connect(this.amb);
+    this.houseFilter=this.loopNoise('bandpass',620,.9,1,this.house,1).flt;
+    const talk=C.createOscillator();talk.frequency.value=2.1;const tg=C.createGain();tg.gain.value=95;talk.connect(tg);tg.connect(this.houseFilter.frequency);talk.start();
     // electrical buzz of a failing streetlight (gain set per frame)
     this.buzzG = C.createGain(); this.buzzG.gain.value = 0; this.buzzG.connect(this.amb);
     const bz = C.createOscillator(); bz.type = 'sawtooth'; bz.frequency.value = 100;
@@ -44,9 +55,9 @@ export class Audio {
     this.loopNoise('lowpass', 600, 0.7, 0.05, this.morning);
   }
 
-  private loopNoise(type: BiquadFilterType, f: number, q: number, gain: number, out: AudioNode) {
+  private loopNoise(type: BiquadFilterType, f: number, q: number, gain: number, out: AudioNode, rate?: number) {
     const C = this.ctx; const src = C.createBufferSource(); src.buffer = this.noise; src.loop = true;
-    src.playbackRate.value = 0.9 + Math.random() * 0.2;
+    src.playbackRate.value = rate ?? (0.9 + Math.random() * 0.2);
     const flt = C.createBiquadFilter(); flt.type = type; flt.frequency.value = f; flt.Q.value = q;
     const g = C.createGain(); g.gain.value = gain;
     src.connect(flt); flt.connect(g); g.connect(out); src.start();
@@ -59,9 +70,12 @@ export class Audio {
   private panner(pan: number, wet: number, out: AudioNode) {
     const C = this.ctx; const p = C.createStereoPanner(); p.pan.value = pan;
     const dry = C.createGain(); dry.gain.value = 1 - wet; const w = C.createGain(); w.gain.value = wet;
-    p.connect(dry); dry.connect(out); p.connect(w); w.connect(this.verb); return p;
+    p.connect(dry); dry.connect(out); p.connect(w); w.connect(this.verb); this.transientRoutes.set(p,[dry,w]); return p;
   }
 
+  private releasePanner(p:StereoPannerNode){
+    p.disconnect(); for(const g of this.transientRoutes.get(p)??[])g.disconnect(); this.transientRoutes.delete(p);
+  }
   private cricket() {
     const C = this.ctx, t = C.currentTime + 0.05; const f = 4000 + Math.random() * 1200;
     const pan = this.panner(Math.random() * 2 - 1, 0.3, this.amb);
@@ -70,6 +84,7 @@ export class Audio {
       const o = C.createOscillator(); o.frequency.value = f; const g = C.createGain();
       this.env(g, t + i * 0.07, 0.025 + Math.random() * 0.02, 0.005, 0.04);
       o.connect(g); g.connect(pan); o.start(t + i * 0.07); o.stop(t + i * 0.07 + 0.06);
+      o.onended=()=>{o.disconnect();g.disconnect();if(i===chirps-1)this.releasePanner(pan);};
     }
   }
   private bark() {
@@ -184,10 +199,14 @@ export class Audio {
     const g = C.createGain(); this.env(g, t, 0.05, 0.001, 0.025); o.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.04);
   }
 
-  update(dt: number, tvDist: number) {
+  update(dt: number, tvDist: number, tvPan=0, houseGain=0, housePan=0) {
     if (!this.started) return;
     for (const k in this.timers) this.timers[k] -= dt;
-    this.tv.gain.value = this.isMorning ? 0 : 0.035 * Math.max(0, 1 - tvDist / 22);
+    const t=this.ctx.currentTime;
+    this.tv.gain.setTargetAtTime(this.isMorning?0:.035*Math.max(0,1-tvDist/22),t,.12);
+    this.tvPan.pan.setTargetAtTime(Math.max(-1,Math.min(1,tvPan)),t,.12);
+    this.house.gain.setTargetAtTime(this.isMorning?0:.014*houseGain,t,.24);
+    this.housePan.pan.setTargetAtTime(housePan,t,.24);
     if (!this.isMorning) {
       if (this.timers.cricket < 0) { this.cricket(); this.timers.cricket = 0.12 + Math.random() * 0.35; }
       if (this.timers.bark < 0) { this.bark(); this.timers.bark = 18 + Math.random() * 30; }

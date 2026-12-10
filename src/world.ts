@@ -5,6 +5,7 @@ import { putModel, replaceModel, type Models } from './models';
 import { applyWallWeather, weatheredBrick, foliageTexture, canopyCards } from './weathering';
 import { porchProp, scooterDetails } from './kampungProps';
 import { wallDetails, houseDetails, roadsideDrain } from './architecture';
+import { decorateLiving, type LivingHouse, type LivingEnvironment } from './living';
 import { ROUTE, SPURS, PLAZA, ROAD_HALF, ROADBLOCK_INSET, pointAt, projectRoute, roadDist, inPlaza, CIRCLES, RECTS, V2 } from './map';
 
 const R = (a: number, b: number) => a + Math.random() * (b - a);
@@ -19,6 +20,7 @@ export interface WorldRefs {
   lamps: THREE.PointLight[];
   /** lit windows that get a swaying curtain: centre of the window pane + facing */
   curtainSpots: Anchor[];
+  living?: LivingEnvironment;
 }
 
 interface House { cx: number; cz: number; ry: number; hw: number; hd: number }
@@ -35,7 +37,7 @@ function inHouse(x: number, z: number, pad = 0) {
   return false;
 }
 
-export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = false, spatial = false, upgrade = false): WorldRefs {
+export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = false, spatial = false, upgrade = false, livingEnabled = false): WorldRefs {
   // Textured masonry and wood react to the flashlight with subtle surface relief.
   const surface = (map: THREE.Texture, bumpScale: number, shininess: number) => new THREE.MeshPhongMaterial({
     map, bumpMap: map, bumpScale, vertexColors: true, shininess, specular: 0x181818,
@@ -68,6 +70,7 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = fa
     mats.drain=standard(.94); mats.archTrim=standard(.83);
   }
   const B = new Batcher(mats, spatial);
+  const livingHouses: LivingHouse[] = [];
   const curtainSpots: Anchor[] = [];
   const porchPropsEnabled = !new URLSearchParams(location.search).has('legacyModels');
   let porchPropCount = 0;
@@ -114,6 +117,7 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = fa
       B.put(`decal_${i}`, 0xffffff, new THREE.PlaneGeometry(width, width), mat(base, -w/2-.008, .95, 0, 0, -Math.PI/2));
     }
     const winPos: THREE.Vector3[] = [];
+    let occupied=false;
     for (const sx of [-1, 1]) {
       const wx = doorX + sx * Math.min(w * 0.3, 1.8);
       box('wood', 0x3a2a1c, 1.15, 1.25, 0.08, mat(base, wx, 1.6, fz + 0.03));
@@ -121,7 +125,7 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = fa
       B.put(lit ? 'lit' : 'glass', lit ? pick([0xffd8a0, 0xffc080, 0xe0f0ff]) : 0x1a2230, new THREE.PlaneGeometry(0.95, 1.05), mat(base, wx, 1.6, fz + 0.075));
       for (let b = -1; b <= 1; b++) box('plain', 0x222222, 0.025, 1.05, 0.025, mat(base, wx + b * 0.3, 1.6, fz + 0.11));
       winPos.push(new THREE.Vector3(wx, 1.6, fz + 0.075).applyMatrix4(base));
-      if (lit) { const c = new THREE.Vector3(wx, 1.6, fz + 0.09).applyMatrix4(base); curtainSpots.push({ x: c.x, y: c.y, z: c.z, ry }); }
+      if (lit) { occupied=true; const c = new THREE.Vector3(wx, 1.6, fz + 0.09).applyMatrix4(base); curtainSpots.push({ x: c.x, y: c.y, z: c.z, ry }); }
     }
     // veranda
     box('plain', 0x8a8478, w, 0.16, 1.5, mat(base, 0, 0.08, fz + 0.75));
@@ -143,6 +147,7 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = fa
     if (opts.decorated) {
       putModel(B, models, 'house_facade', mat(base, 0, 0, fz, 0, 0, 0, w/6, h/3, 1));
       if (upgrade) houseDetails(B,base,w,h,d,doorX,style);
+      if (livingEnabled) livingHouses.push({base:base.clone(),w,d,h,doorX,style,occupied});
       // Only ordinary house porches, away from traversable roads and plaza. No RNG or collision changes.
       const px = (style % 2 ? -1 : 1) * (w / 2 - 0.55), pz = fz + 0.43;
       const pos = new THREE.Vector3(px, 0.16, pz).applyMatrix4(base);
@@ -401,6 +406,7 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = fa
   }
 
   chair(B, chairA.x, chairA.z, chairA.ry, 0x2a8a4a);
+  const living = livingEnabled ? decorateLiving(scene,B,mats,livingHouses,lamps,(x,z)=>roadDist(x,z)>ROAD_HALF+.7 && !inPlaza(x,z,.8) && !zones.some(zn=>Math.hypot(x-zn.x,z-zn.z)<zn.r+1.2)) : undefined;
   B.build(scene);
 
   // sky: stars + moon
@@ -411,7 +417,7 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = fa
   const moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xc8d4ff, fog: false, depthWrite: false }));
   moon.position.set(-120, 160, -160); moon.scale.setScalar(40); moon.name = 'moon'; scene.add(moon);
 
-  return { tree: treeA, fence: fenceA, window: windowA, chair: chairA, figure: figureA, boardDraw: board.draw, tvPos: { x: tv.cx, z: tv.cz }, lamps, curtainSpots };
+  return { tree: treeA, fence: fenceA, window: windowA, chair: chairA, figure: figureA, boardDraw: board.draw, tvPos: { x: tv.cx, z: tv.cz }, lamps, curtainSpots, living };
 }
 
 function p2n(p: { tx: number; tz: number }, side: number) { return { x: -p.tz * side, z: p.tx * side }; }

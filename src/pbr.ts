@@ -144,11 +144,13 @@ export class PbrController {
   }
   whenReady(): Promise<void> { return this.ready; }
   private apply() {
-    for (const s of this.slots) {
-      const enabled = this.quality !== 'low' && !!s.next;
-      if (s.decal) s.mesh.visible = enabled;
-      s.mesh.material = enabled ? s.next! : s.old;
-    }
+    for (const s of this.slots) this.applySlot(s);
+  }
+  private applySlot(s: typeof this.slots[number]) {
+    const enabled=this.quality !== 'low' && !!s.next;
+    if(s.decal) s.mesh.visible=enabled;
+    const material=enabled?s.next!:s.old;
+    if(s.mesh.material!==material) s.mesh.material=material;
   }
   private async prepare(s: typeof this.slots[number]) {
     this.pending++;
@@ -181,6 +183,6 @@ export class PbrController {
         s.next = await shared;
       }
     } catch (e) { this.failures.push(s.mesh.name); console.warn('[RONDA PBR] using fallback:',s.mesh.name,e); }
-    finally { this.pending--; this.apply(); }
+    finally { this.pending--; this.applySlot(s); }
   }
 }

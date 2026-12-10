@@ -11,6 +11,7 @@ import { pointAt, ROUTE_LEN, projectRoute, CIRCLES } from './map';
 import { createContactShadows, configureLampGlow, AdaptiveResolution, renderBounds } from './cinematic';
 import { createWeatherSky } from './weathering';
 import { DetailLOD } from './architecture';
+import { ShadowRefresh, nearestAudible } from './livingLogic';
 
 async function bootstrap() {
 const startButton = document.getElementById('startBtn') as HTMLButtonElement;
@@ -20,6 +21,8 @@ const classic = params.get('visual') === 'classic';
 const weather = !classic && params.get('material') !== 'classic';
 const spatial = weather && params.get('spatial') !== '0';
 const upgrade = weather && params.get('assets') !== 'classic';
+const livingEnabled = upgrade && params.get('living') !== '0';
+const pacing = !classic && params.get('pacing') !== '0';
 const adaptiveEnabled = !classic && params.get('adaptive') !== '0';
 const models = await loadModels(upgrade);
 const modelStatus = `GLB ${Object.keys(models).length}/${MODEL_IDS.length}${upgrade ? (models.scooter?.userData.assetVersion === 3 ? ' | motor v3' : ' | motor fallback') : ''}`;
@@ -65,11 +68,11 @@ flash.shadow.normalBias = 0.025;
 // Optional deterministic scenery for comparisons; default random behaviour remains intact.
 const seedText = new URLSearchParams(location.search).get('worldSeed');
 function buildScenery() {
-  if (seedText === null || !Number.isFinite(Number(seedText))) return buildWorld(scene, models, weather, spatial, upgrade);
+  if (seedText === null || !Number.isFinite(Number(seedText))) return buildWorld(scene, models, weather, spatial, upgrade, livingEnabled);
   const original = Math.random;
   let state = Number(seedText) >>> 0;
   Math.random = () => { state = (Math.imul(1664525, state) + 1013904223) >>> 0; return state / 4294967296; };
-  try { return buildWorld(scene, models, weather, spatial, upgrade); } finally { Math.random = original; }
+  try { return buildWorld(scene, models, weather, spatial, upgrade, livingEnabled); } finally { Math.random = original; }
 }
 const refs = buildScenery();
 // Capture static obstacles before Anomalies registers its dynamic colliders.
@@ -94,6 +97,10 @@ const player = new Player(camera);
 const audio = new Audio();
 const game = new Game(player, anomalies);
 const ambient = new Ambient(scene, refs);
+const living = refs.living;
+const shadowRefresh = new ShadowRefresh();
+let houseAudioClock = 0;
+let houseAudio = { gain:0, pan:0 };
 
 const QUALITY = { low: { ratio: 0.85, shadows: false }, balanced: { ratio: 1.25, shadows: false }, high: { ratio: 1.75, shadows: true } } as const;
 let quality: Quality = 'balanced';
@@ -102,8 +109,12 @@ const qualityInputs = [$('qualityIntro'), $('qualityPause')] as HTMLSelectElemen
 const film = $('filmLook');
 const scale = new AdaptiveResolution(renderBounds(quality, devicePixelRatio, classic), adaptiveEnabled);
 function resizeRender() {
-  renderer.setPixelRatio(scale.ratio);
-  renderer.setSize(Math.max(2, innerWidth), Math.max(2, innerHeight));
+  const width=Math.max(2,innerWidth),height=Math.max(2,innerHeight);
+  if (pacing) {
+    renderer.setDrawingBufferSize(width,height,scale.ratio);
+    renderer.domElement.style.width=width+'px'; renderer.domElement.style.height=height+'px';
+  } else { renderer.setPixelRatio(scale.ratio); renderer.setSize(width,height); }
+  shadowRefresh.invalidate();
 }
 function setFilm(q: Quality, morning = 0) {
   const strength = classic || q === 'low' ? 0 : (1 - morning);
@@ -113,6 +124,7 @@ function setFilm(q: Quality, morning = 0) {
 function applyQuality(next: Quality) {
   quality = next;
   pbr.setQuality(next);
+  living?.setQuality(next);
   const config = QUALITY[next];
   const changed = renderer.shadowMap.enabled !== config.shadows;
   renderer.shadowMap.enabled = config.shadows;
@@ -276,6 +288,8 @@ document.addEventListener('pointerlockchange', () => {
 addEventListener('keydown', (e) => {
   if (e.code === 'KeyF' && !e.repeat && started && !paused) {
     flash.visible = !flash.visible;
+    shadowRefresh.invalidate();
+    if (flash.visible && renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate=true;
     audio.click();
     if (showPerf) { toggleSamples = 2; toggleFrameMs = 0; toggleCount++; }
   }
@@ -313,7 +327,18 @@ function stepSim(dt: number) {
   player.update(dt);
   game.update(dt);
   updateSpook(dt);
-  audio.update(dt, Math.hypot(player.pos.x - refs.tvPos.x, player.pos.z - refs.tvPos.z));
+  const tvDx=refs.tvPos.x-player.pos.x,tvDz=refs.tvPos.z-player.pos.z;
+  const tvDist=Math.hypot(tvDx,tvDz);
+  const tvPan=tvDist>0 ? (tvDx*Math.cos(player.yaw)-tvDz*Math.sin(player.yaw))/tvDist : 0;
+  if (living) {
+    houseAudioClock+=dt;
+    if(houseAudioClock>=.25){
+      houseAudioClock=0;
+      houseAudio=nearestAudible(living.sources,player.pos.x,player.pos.z,player.yaw,13);
+    }
+    living.update(dt,player.pos,dawn);
+  }
+  audio.update(dt,tvDist,livingEnabled?tvPan:0,houseAudio.gain,houseAudio.pan);
   ambient.update(dt, { x: player.pos.x, z: player.pos.z, yaw: player.yaw, running: player.run, moving: player.moving }, flash.visible);
   audio.setBuzz(ambient.buzz);
   if (ending && dawn < 1) {
@@ -355,7 +380,10 @@ function frame(now: number) {
     sky?.follow(camera.position);
     detailLOD.update(camera.position, quality, now);
     // Avoid flashlight shadow passes while paused or when the flashlight is off.
-    if (!classic) renderer.shadowMap.autoUpdate = !paused && flash.visible;
+    if (!classic) {
+      renderer.shadowMap.autoUpdate = !paused && flash.visible && !pacing;
+      if (pacing && !paused && flash.visible && renderer.shadowMap.enabled && shadowRefresh.shouldRefresh(now,camera.position,camera.quaternion)) renderer.shadowMap.needsUpdate=true;
+    }
     renderer.render(scene, camera);
     lastRender = now;
     rendered++;
@@ -377,7 +405,7 @@ function frame(now: number) {
     }
   }
   // Sample only uninterrupted, visible gameplay; never menu FPS or a hidden tab.
-  if (paused || document.hidden) { sampling = false; activeFrames = 0; activeSince = now; scale.clearSamples(); }
+  if (paused || document.hidden || warmupRunning) { shadowRefresh.invalidate(); sampling = false; activeFrames = 0; activeSince = now; scale.clearSamples(); }
   else if (!sampling) { sampling = true; activeFrames = 0; activeSince = now; }
   else {
     activeFrames++;
@@ -391,7 +419,8 @@ function frame(now: number) {
   if (showPerf && now - perfStart >= 1000) {
     const fps = Math.round(rendered * 1000 / (now - perfStart));
     const info = renderer.info.render;
-    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : upgrade ? 'v0.7.1 polish' : weather ? 'v0.6 weathered' : 'v0.5 cinematic'} | ${scale.ratio.toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}${upgrade ? ` | detail LOD ${detailLOD.visible}/${detailLOD.total}` : ''}`;
+    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : livingEnabled ? 'v0.8 living' : upgrade ? 'v0.7.1 polish' : weather ? 'v0.6 weathered' : 'v0.5 cinematic'} | ${scale.ratio.toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}${upgrade ? ` | detail LOD ${detailLOD.visible}/${detailLOD.total}` : ''}`;
+    if (living) perfEl.textContent += `\nliving ${living.stats()} | shadow ${pacing?'paced':'full'}`;
     perfEl.textContent += `\n${frameStats()}\nF #${toggleCount}: ${toggleCount ? toggleFrameMs.toFixed(1) + ' ms peak' : '--'} | warmup ${warmupStatus} ${Math.round(warmupMs)} ms`;
     perfStart = now; rendered = 0;
   }
@@ -404,7 +433,7 @@ requestAnimationFrame(frame);
 (window as any).__ronda = {
   game, player, anomalies, ambient, refs, ROUTE_LEN,
   perfStats: () => ({ warmupStatus, warmupMs, toggleCount, toggleFrameMs, frameTimes: [...frameTimes] }),
-  visualStats: () => ({ classic, weather, spatial, upgrade, lod: detailLOD.visible, quality, ratio: scale.ratio, adaptive: adaptiveEnabled, contacts: contacts?.count ?? 0 }),
+  visualStats: () => ({ classic, weather, spatial, upgrade, livingEnabled, pacing, livingStats: living?.stats(), lod: detailLOD.visible, quality, ratio: scale.ratio, adaptive: adaptiveEnabled, contacts: contacts?.count ?? 0 }),
   /** walk to arc length `s` along the loop, physically, simulating dt steps */
   walkTo(targetS: number, maxSteps = 20000) {
     const dt = 1 / 60;

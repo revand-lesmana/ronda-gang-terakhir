@@ -10,7 +10,7 @@ export class Batcher {
     const before = this.suppressed; this.suppressed = true;
     try { fn(); } finally { this.suppressed = before; }
   }
-  constructor(private materials: Record<string, THREE.Material>, private spatial = false, private optimized = false) {}
+  constructor(private materials: Record<string, THREE.Material>, private spatial = false, private optimized = false, private detailCell = optimized?24:16) {}
 
   put(key: string, color: number, geo: THREE.BufferGeometry, m: THREE.Matrix4, preserveColor = false, detail = false) {
     if (this.suppressed) { geo.dispose(); return; }
@@ -32,7 +32,7 @@ export class Batcher {
     let groupKey = key + (detail ? ':detail' : '');
     if (this.spatial && (detail || ['plaster','plasterDamp','brick','roof','wood','woodPainted','plain','model','leaf','foliage','vehiclePaint','vehicleRubber','vehicleSeat','vehicleMetal','vehicleLens','drain','archTrim'].includes(key))) {
       g.computeBoundingBox(); const b = g.boundingBox!;
-      const cell = detail ? (this.optimized ? 24 : 16) : 28;
+      const cell = detail ? this.detailCell : 28;
       groupKey += ':' + Math.floor((b.min.x+b.max.x)*.5/cell) + ':' + Math.floor((b.min.z+b.max.z)*.5/cell);
     }
     if (!this.groups.has(groupKey)) this.groups.set(groupKey, {materialKey:key,geos:[],detail});

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { buildWorld } from './world';
 import { loadModels, MODEL_IDS } from './models';
-import { PbrController, type Quality } from './pbr';
+import { PbrController, prefetchPbr, type Quality } from './pbr';
 import { Player } from './player';
 import { Anomalies } from './anomalies';
 import { Game } from './game';
@@ -13,7 +13,8 @@ import { createWeatherSky } from './weathering';
 import { DetailLOD } from './architecture';
 import { ShadowRefresh, nearestAudible } from './livingLogic';
 import { runBenchmark } from './benchmark';
-import { benchmarkRatio, benchmarkQuality } from './performanceLogic';
+import { benchmarkRatio, benchmarkQuality, detailCellSize, shadowInterval } from './performanceLogic';
+import { prewarmStatic, resourceProfile, ShadowBudget } from './hotfix';
 
 async function bootstrap() {
 const startButton = document.getElementById('startBtn') as HTMLButtonElement;
@@ -30,6 +31,15 @@ const benchmarkMode = params.get('benchmark') === '1';
 const adaptiveEnabled = !benchmarkMode && !classic && params.get('adaptive') !== '0';
 const fixedRatio = benchmarkRatio(params.get('dpr'));
 const bootStart=performance.now();
+const hotfix=!classic && params.get('hotfix')!=='0';
+const cells=detailCellSize(params.get('batch'),optimized);
+const shadowMs=shadowInterval(params.get('shadowHz'));
+const shadowBudget=new ShadowBudget(shadowMs);
+const prewarmEnabled=hotfix && params.get('prewarm')!=='0';
+let initialQuality:Quality='balanced';
+try{const q=localStorage.getItem('ronda.graphics');if(q==='low'||q==='balanced'||q==='high')initialQuality=q;}catch{}
+if(benchmarkMode)initialQuality=benchmarkQuality(params.get('quality'));
+if(hotfix && params.get('prefetch')!=='0' && initialQuality!=='low')prefetchPbr();
 const models = await loadModels(upgrade);
 const modelStatus = `GLB ${Object.keys(models).length}/${MODEL_IDS.length}${upgrade ? (models.scooter?.userData.assetVersion === 3 ? ' | motor v3' : ' | motor fallback') : ''}`;
 const $ = (id: string) => document.getElementById(id)!;
@@ -74,11 +84,11 @@ flash.shadow.normalBias = 0.025;
 // Optional deterministic scenery for comparisons; default random behaviour remains intact.
 const seedText = benchmarkMode ? '42' : params.get('worldSeed');
 function buildScenery() {
-  if (seedText === null || !Number.isFinite(Number(seedText))) return buildWorld(scene, models, weather, spatial, upgrade, livingEnabled, optimized);
+  if (seedText === null || !Number.isFinite(Number(seedText))) return buildWorld(scene, models, weather, spatial, upgrade, livingEnabled, optimized, cells);
   const original = Math.random;
   let state = Number(seedText) >>> 0;
   Math.random = () => { state = (Math.imul(1664525, state) + 1013904223) >>> 0; return state / 4294967296; };
-  try { return buildWorld(scene, models, weather, spatial, upgrade, livingEnabled, optimized); } finally { Math.random = original; }
+  try { return buildWorld(scene, models, weather, spatial, upgrade, livingEnabled, optimized, cells); } finally { Math.random = original; }
 }
 const refs = buildScenery();
 // Capture static obstacles before Anomalies registers its dynamic colliders.
@@ -123,7 +133,7 @@ function resizeRender() {
     renderer.setDrawingBufferSize(width,height,ratioForRender());
     renderer.domElement.style.width=width+'px'; renderer.domElement.style.height=height+'px';
   } else { renderer.setPixelRatio(ratioForRender()); renderer.setSize(width,height); }
-  shadowRefresh.invalidate();
+  shadowRefresh.invalidate(); shadowBudget.invalidate();
 }
 function setFilm(q: Quality, morning = 0) {
   const strength = classic || q === 'low' ? 0 : (1 - morning);
@@ -134,13 +144,15 @@ function applyQuality(next: Quality) {
   quality = next;
   pbr.setQuality(next);
   living?.setQuality(next);
-  const config = QUALITY[next];
+  const config = {...QUALITY[next],shadows:QUALITY[next].shadows && !(benchmarkMode&&params.get('shadow')==='0')};
   const changed = renderer.shadowMap.enabled !== config.shadows;
   renderer.shadowMap.enabled = config.shadows;
   flash.castShadow = config.shadows;
-  if (changed) scene.traverse((o) => {
-    if (o instanceof THREE.Mesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.needsUpdate = true;
-  });
+  if (changed) {
+    const materials=new Set<THREE.Material>();
+    scene.traverse(o=>{if(o instanceof THREE.Mesh)for(const mat of Array.isArray(o.material)?o.material:[o.material])materials.add(mat);});
+    for(const mat of materials)mat.needsUpdate=true;
+  }
   scale.reset(renderBounds(next, devicePixelRatio, classic));
   resizeRender();
   setFilm(next, Number(film.dataset.dawn || 0));
@@ -232,6 +244,7 @@ let warmupRunning = false, warmupRevision = 0;
 let warmupStatus = params.get('warmup') === '0' ? 'disabled' : 'pending';
 let warmupMs = 0, warmupAssetsMs = 0, warmupShaderMs = 0, bootReadyMs = 0;
 let warmedQuality: Quality | null = null;
+let staticWarmupMs=0, staticWarmupCount=0;
 function requestWarmup() {
   warmupRevision++;
   if (warmupRunning) return;
@@ -261,6 +274,11 @@ function requestWarmup() {
           // compileAsync prepares programs; real renders also initialize textures,
           // shadow targets and draw-time shader variants under the menu overlay.
           // Both actual light variants must still be rendered. Finish on the real state.
+          if(prewarmEnabled && !staticWarmupCount){
+            const t=performance.now();
+            staticWarmupCount=prewarmStatic(renderer,scene,camera);
+            staticWarmupMs=performance.now()-t;
+          }
           for (const on of optimized ? [!wasVisible, wasVisible] : [true, false]) {
             flash.visible = on;
             renderer.shadowMap.autoUpdate = on && renderer.shadowMap.enabled;
@@ -308,8 +326,11 @@ $('startBtn').onclick = () => {
     benchmarkRunning=true;$('intro').classList.add('hidden');
     void runBenchmark({
       renderer,scene,camera,flash,quality,ratio:fixedRatio,
-      config:{ version:'0.9.0',optimized,seed:42,weather,spatial,upgrade,living:livingEnabled,pacing,adaptive:false,shadow:renderer.shadowMap.enabled,models:modelStatus,pbr:pbr.status,warmupStatus,warmupMs,warmupAssetsMs,warmupShaderMs,bootReadyMs },
-      prepare(now:number){sky?.follow(camera.position);detailLOD.update(camera.position,quality,now);contacts?.updateCat(ambient.catPos,0);renderer.shadowMap.autoUpdate=false;if(flash.visible&&renderer.shadowMap.enabled)renderer.shadowMap.needsUpdate=true;},
+      config:{ version:'0.9.1',optimized,hotfix,cells,shadowMs,prewarmEnabled,staticWarmupCount,staticWarmupMs,resources:resourceProfile(),seed:42,weather,spatial,upgrade,living:livingEnabled,pacing,adaptive:false,shadow:renderer.shadowMap.enabled,models:modelStatus,pbr:pbr.status,warmupStatus,warmupMs,warmupAssetsMs,warmupShaderMs,bootReadyMs },
+      prepare(now:number){sky?.follow(camera.position);detailLOD.update(camera.position,quality,now);contacts?.updateCat(ambient.catPos,0);renderer.shadowMap.autoUpdate=false;
+        const refresh=flash.visible&&renderer.shadowMap.enabled&&shadowBudget.allow(now);
+        if(refresh)renderer.shadowMap.needsUpdate=true;
+        return {shadowRefresh:refresh,lod:detailLOD.visible};},
     }).finally(()=>{benchmarkRunning=false;benchmarkFinished=true;});
     return;
   }
@@ -326,7 +347,7 @@ document.addEventListener('pointerlockchange', () => {
 addEventListener('keydown', (e) => {
   if (!benchmarkMode && e.code === 'KeyF' && !e.repeat && started && !paused) {
     flash.visible = !flash.visible;
-    shadowRefresh.invalidate();
+    shadowRefresh.invalidate(); shadowBudget.invalidate();
     if (flash.visible && renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate=true;
     audio.click();
     if (showPerf) { toggleSamples = 2; toggleFrameMs = 0; toggleCount++; }
@@ -408,7 +429,7 @@ function frameStats() {
   return `frame ${frameTimes[frameTimes.length - 1].toFixed(1)} ms | max ${slow[0].toFixed(1)} ms | 1% low ${Math.round(low)} FPS`;
 }
 function frame(now: number) {
-  if(benchmarkRunning || benchmarkFinished){requestAnimationFrame(frame);return;}
+  if(benchmarkRunning || benchmarkFinished)return;
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (!paused) stepSim(dt);
   if (hintT > 0) { hintT -= dt; if (hintT <= 0) hintEl.style.opacity = '0'; }
@@ -421,7 +442,7 @@ function frame(now: number) {
     // Avoid flashlight shadow passes while paused or when the flashlight is off.
     if (!classic) {
       renderer.shadowMap.autoUpdate = !paused && flash.visible && !pacing;
-      if (pacing && !paused && flash.visible && renderer.shadowMap.enabled && shadowRefresh.shouldRefresh(now,camera.position,camera.quaternion)) renderer.shadowMap.needsUpdate=true;
+      if (pacing && !paused && flash.visible && renderer.shadowMap.enabled && shadowRefresh.shouldRefresh(now,camera.position,camera.quaternion) && shadowBudget.allow(now)) renderer.shadowMap.needsUpdate=true;
     }
     renderer.render(scene, camera);
     lastRender = now;
@@ -444,7 +465,7 @@ function frame(now: number) {
     }
   }
   // Sample only uninterrupted, visible gameplay; never menu FPS or a hidden tab.
-  if (paused || document.hidden || warmupRunning) { shadowRefresh.invalidate(); sampling = false; activeFrames = 0; activeSince = now; scale.clearSamples(); }
+  if (paused || document.hidden || warmupRunning) { shadowRefresh.invalidate(); shadowBudget.invalidate(); sampling = false; activeFrames = 0; activeSince = now; scale.clearSamples(); }
   else if (!sampling) { sampling = true; activeFrames = 0; activeSince = now; }
   else {
     activeFrames++;
@@ -458,9 +479,9 @@ function frame(now: number) {
   if (showPerf && now - perfStart >= 1000) {
     const fps = Math.round(rendered * 1000 / (now - perfStart));
     const info = renderer.info.render;
-    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : livingEnabled ? (optimized ? 'v0.9 optimized' : 'v0.8 comparison') : upgrade ? 'v0.7.1 polish' : weather ? 'v0.6 weathered' : 'v0.5 cinematic'} | ${ratioForRender().toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}${upgrade ? ` | detail LOD ${detailLOD.visible}/${detailLOD.total}` : ''}`;
+    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : livingEnabled ? (optimized ? (hotfix?'v0.9.1 hotfix':'v0.9 optimized') : 'v0.8 comparison') : upgrade ? 'v0.7.1 polish' : weather ? 'v0.6 weathered' : 'v0.5 cinematic'} | ${ratioForRender().toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}${upgrade ? ` | detail LOD ${detailLOD.visible}/${detailLOD.total}` : ''}`;
     if (living) perfEl.textContent += `\nliving ${living.stats()} | shadow ${pacing?'paced':'full'}`;
-    perfEl.textContent += `\n${frameStats()}\nF #${toggleCount}: ${toggleCount ? toggleFrameMs.toFixed(1) + ' ms peak' : '--'} | warmup ${warmupStatus} ${Math.round(warmupMs)} ms (${Math.round(warmupAssetsMs)} assets / ${Math.round(warmupShaderMs)} shaders)`;
+    perfEl.textContent += `\n${frameStats()}\nF #${toggleCount}: ${toggleCount ? toggleFrameMs.toFixed(1) + ' ms peak' : '--'} | warmup ${warmupStatus} ${Math.round(warmupMs)} ms (${Math.round(warmupAssetsMs)} assets / ${Math.round(warmupShaderMs)} shaders) | static ${Math.round(staticWarmupMs)} ms`;
     perfStart = now; rendered = 0;
   }
   requestAnimationFrame(frame);

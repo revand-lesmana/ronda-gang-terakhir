@@ -17,13 +17,21 @@ export const TILE: Record<string, number> = { plaster: 2, plasterDamp: 2, wood: 
 type Maps = { base: THREE.Texture; normal: THREE.Texture; rough: THREE.Texture };
 type GroundMaps = Pick<Maps, 'base' | 'rough'>;
 const cache = new Map<string, Promise<Maps>>();
+const pendingTextures=new Map<string,Promise<THREE.Texture>>();
 function load(path: string, color: boolean, repeat = true) {
-  return loader.loadAsync(ROOT + path).then(t => {
+  const key=path+':'+color+':'+repeat;
+  const existing=pendingTextures.get(key);if(existing)return existing;
+  const pending=loader.loadAsync(ROOT + path).then(t => {
     t.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.wrapS = t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
     t.anisotropy = 4;
     return t;
   });
+  pendingTextures.set(key,pending);
+  // Remove on completion: promises only deduplicate overlapping requests.
+  const clear=()=>{if(pendingTextures.get(key)===pending)pendingTextures.delete(key);};
+  pending.then(clear,clear);
+  return pending;
 }
 function maps(id: string): Promise<Maps> {
   let p = cache.get(id);
@@ -67,7 +75,11 @@ export function createGroundMask() {
   return t;
 }
 
-async function groundMaps(id: string): Promise<GroundMaps> {
+const groundCache=new Map<string,Promise<GroundMaps>>();
+function groundMaps(id:string):Promise<GroundMaps>{
+  let task=groundCache.get(id);if(!task){task=loadGroundMaps(id);groundCache.set(id,task);task.catch(()=>groundCache.delete(id));}return task;
+}
+async function loadGroundMaps(id: string): Promise<GroundMaps> {
   const results = await Promise.allSettled([load(`materials/${id}/basecolor.webp`, true), load(`materials/${id}/roughness.png`, false)]);
   if (results.some(r => r.status === 'rejected')) {
     for (const r of results) if (r.status === 'fulfilled') r.value.dispose();
@@ -77,6 +89,11 @@ async function groundMaps(id: string): Promise<GroundMaps> {
   return {base:values[0],rough:values[1]};
 }
 
+const decalCache=new Map<string,Promise<THREE.Texture>>();
+function decalMap(id:string){let task=decalCache.get(id);if(!task){task=load(`decals/${id}.png`,true,false);decalCache.set(id,task);task.catch(()=>decalCache.delete(id));}return task;}
+export function prefetchPbr(){
+  void Promise.allSettled([...Object.values(SURFACES).map(maps),...GROUND_IDS.map(groundMaps),...DECALS.map(decalMap)]);
+}
 function groundMaterial(fallback: THREE.MeshPhongMaterial, textures: GroundMaps[], weather: boolean, upgrade: boolean) {
   const [dry, damp, paving] = textures;
   const mask = createGroundMask();
@@ -158,11 +175,11 @@ export class PbrController {
       const key = s.mesh.name.replace(/^batch_/, '');
       if (s.decal) {
         const i = Number(key.slice('decal_'.length));
-        s.next = new THREE.MeshStandardMaterial({map: await load(`decals/${DECALS[i]}.png`, true, false), transparent:true, alphaTest:.05, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-1, roughness:.96, metalness:0});
+        s.next = new THREE.MeshStandardMaterial({map: await decalMap(DECALS[i]), transparent:true, alphaTest:.05, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-1, roughness:.96, metalness:0});
       } else if (s.mesh.name === 'ground') {
         const results = await Promise.allSettled(GROUND_IDS.map(groundMaps));
         if (results.some(r => r.status === 'rejected')) {
-          for (const r of results) if (r.status === 'fulfilled') { r.value.base.dispose(); r.value.rough.dispose(); }
+          // Successful ground sets are shared cached assets; retain them for retry.
           throw new Error('Incomplete road/plaza texture sets');
         }
         s.next = groundMaterial(s.old as THREE.MeshPhongMaterial, results.map(r => (r as PromiseFulfilledResult<GroundMaps>).value), this.weather, this.upgrade);

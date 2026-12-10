@@ -37,7 +37,7 @@ function inHouse(x: number, z: number, pad = 0) {
   return false;
 }
 
-export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = false, spatial = false, upgrade = false, livingEnabled = false, optimized = false): WorldRefs {
+export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = false, spatial = false, upgrade = false, livingEnabled = false, optimized = false, detailCell = optimized?24:16): WorldRefs {
   // Textured masonry and wood react to the flashlight with subtle surface relief.
   const surface = (map: THREE.Texture, bumpScale: number, shininess: number) => new THREE.MeshPhongMaterial({
     map, bumpMap: map, bumpScale, vertexColors: true, shininess, specular: 0x181818,
@@ -70,7 +70,7 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = fa
     if(optimized) { (mats.vehiclePaint as THREE.MeshStandardMaterial).envMapIntensity=.55; }
     mats.drain=standard(.94); mats.archTrim=standard(.83);
   }
-  const B = new Batcher(mats, spatial, optimized);
+  const B = new Batcher(mats, spatial, optimized, detailCell);
   const livingHouses: LivingHouse[] = [];
   const curtainSpots: Anchor[] = [];
   const porchPropsEnabled = !new URLSearchParams(location.search).has('legacyModels');

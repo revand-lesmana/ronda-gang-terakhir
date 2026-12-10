@@ -14,4 +14,6 @@ test('optimized adaptive recovery requires headroom, legacy behavior unchanged',
  const a=new AdaptiveResolution(renderBounds('high',1),true,true);a.sample(25);a.sample(25);assert.equal(a.ratio,.9);
  for(let i=0;i<6;i++)a.sample(46);assert.equal(a.ratio,.9);
  for(let i=0;i<5;i++)a.sample(50);assert.equal(a.ratio,.95);
+ const b=new AdaptiveResolution(renderBounds('balanced',1),true,true);b.sample(30);b.sample(30);assert.equal(b.ratio,.9);
+ for(let i=0;i<7;i++)b.sample(60);assert.equal(b.ratio,.9);b.sample(60);assert.equal(b.ratio,.95);
 });

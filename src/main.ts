@@ -230,13 +230,13 @@ const resumeButton = $('resumeBtn') as HTMLButtonElement;
 const startLabel = startButton.textContent;
 let warmupRunning = false, warmupRevision = 0;
 let warmupStatus = params.get('warmup') === '0' ? 'disabled' : 'pending';
-let warmupMs = 0, warmupAssetsMs = 0, warmupShaderMs = 0;
+let warmupMs = 0, warmupAssetsMs = 0, warmupShaderMs = 0, bootReadyMs = 0;
 let warmedQuality: Quality | null = null;
 function requestWarmup() {
   warmupRevision++;
   if (warmupRunning) return;
   if (optimized && warmedQuality === quality && warmupStatus === 'ready') return;
-  if (params.get('warmup') === '0') { startButton.disabled = false; return; }
+  if (params.get('warmup') === '0') { if(!bootReadyMs)bootReadyMs=performance.now()-bootStart; startButton.disabled = false; return; }
   warmupRunning = true;
   startButton.disabled = true;
   resumeButton.disabled = true;
@@ -288,6 +288,7 @@ function requestWarmup() {
     } finally {
       warmupMs = performance.now() - begin;
       warmupRunning = false;
+      if(!bootReadyMs)bootReadyMs=performance.now()-bootStart;
       startButton.textContent = benchmarkMode ? 'Mulai Benchmark' : startLabel;
       startButton.disabled = false;
       resumeButton.disabled = false;
@@ -307,7 +308,7 @@ $('startBtn').onclick = () => {
     benchmarkRunning=true;$('intro').classList.add('hidden');
     void runBenchmark({
       renderer,scene,camera,flash,quality,ratio:fixedRatio,
-      config:{ version:'0.9.0',optimized,seed:42,weather,spatial,upgrade,living:livingEnabled,pacing,adaptive:false,shadow:renderer.shadowMap.enabled,models:modelStatus,pbr:pbr.status,warmupStatus,warmupMs,warmupAssetsMs,warmupShaderMs,bootMs:performance.now()-bootStart },
+      config:{ version:'0.9.0',optimized,seed:42,weather,spatial,upgrade,living:livingEnabled,pacing,adaptive:false,shadow:renderer.shadowMap.enabled,models:modelStatus,pbr:pbr.status,warmupStatus,warmupMs,warmupAssetsMs,warmupShaderMs,bootReadyMs },
       prepare(now:number){sky?.follow(camera.position);detailLOD.update(camera.position,quality,now);contacts?.updateCat(ambient.catPos,0);renderer.shadowMap.autoUpdate=false;if(flash.visible&&renderer.shadowMap.enabled)renderer.shadowMap.needsUpdate=true;},
     }).finally(()=>{benchmarkRunning=false;benchmarkFinished=true;});
     return;

@@ -23,10 +23,10 @@ export class AdaptiveResolution {
     const { min, max, target } = this.bounds;
     this.slow = fps < target * .84 ? this.slow + 1 : 0;
     // A 60 Hz screen cannot exceed 60 FPS, so allow recovery near the target.
-    this.fast = fps >= target * (this.stableRecovery ? 1.08 : .98) ? this.fast + 1 : 0;
+    this.fast = fps >= target * (this.stableRecovery && target < 60 ? 1.08 : .98) ? this.fast + 1 : 0;
     let next = this.ratio;
     if (this.slow >= 2) next = Math.max(min, Math.round((next - .10) * 100) / 100);
-    else if (this.fast >= 5) next = Math.min(max, Math.round((next + .05) * 100) / 100);
+    else if (this.fast >= (this.stableRecovery && target >= 60 ? 8 : 5)) next = Math.min(max, Math.round((next + .05) * 100) / 100);
     if (Math.abs(next - this.ratio) < .001) return false;
     this.ratio = next; this.clearSamples(); return true;
   }

@@ -28,6 +28,8 @@ export function runBenchmark(c:Context):Promise<void>{
         'Average FPS: '+line(metrics.averageFps)+'\n1% low FPS: '+line(metrics.onePercentLow)+'\nMean / P99 / Max frame: '+line(metrics.meanMs)+' / '+line(metrics.p99Ms)+' / '+line(metrics.maxMs)+' ms\n'+
         'Avg draws: '+line(metrics.meanDrawCalls)+' | triangles: '+Math.round(metrics.meanTriangles)+'\n'+
         'Frames: '+metrics.frames+' | warmup: '+Math.round(Number(c.config.warmupMs))+' ms\n'+
+        'Assets / shaders: '+Math.round(Number(c.config.warmupAssetsMs))+' / '+Math.round(Number(c.config.warmupShaderMs))+' ms\n'+
+        'Startup to ready: '+Math.round(Number(c.config.bootReadyMs))+' ms\n'+
         'Seed 42 | render-only | flashlight ON';
       save.disabled=false;save.onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='RONDA-v0.9-benchmark-'+(c.config.optimized?'optimized':'baseline')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
       resolve();

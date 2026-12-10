@@ -52,7 +52,7 @@ export class RenderTrace {
   readonly enabled:boolean;
   private restorers:(()=>void)[]=[];
   private seenMeshes=new Set<number>();
-  private seenMaterials=new Set<number>();
+  private seenMaterials=new Set<string>();
   private newMeshes:string[]=[];
   private newMaterials:string[]=[];
   constructor(scene:THREE.Scene,enabled:boolean){
@@ -63,7 +63,7 @@ export class RenderTrace {
       mesh.onBeforeRender=(...args:Parameters<THREE.Mesh['onBeforeRender']>)=>{
         if(!this.seenMeshes.has(mesh.id)){this.seenMeshes.add(mesh.id);this.newMeshes.push((mesh.name||mesh.type)+'#'+mesh.id);}
         const mat=args[4];
-        if(!this.seenMaterials.has(mat.id)){this.seenMaterials.add(mat.id);this.newMaterials.push((mat.name||mat.type)+'#'+mat.id);}
+        if(!this.seenMaterials.has(mat.uuid)){this.seenMaterials.add(mat.uuid);this.newMaterials.push((mat.name||mat.type)+'#'+mat.uuid);}
         original.apply(mesh,args);
       };
       this.restorers.push(()=>{mesh.onBeforeRender=original;});

@@ -12,7 +12,8 @@ export function runBenchmark(c:Context):Promise<void>{
   const start=performance.now(),warm=3000,duration=30000;
   const viewport=[innerWidth,innerHeight],buffer=new THREE.Vector2();c.renderer.getDrawingBufferSize(buffer);
   const samples:FrameSample[]=[];let previous:number|null=null,previousRaf:number|null=null,last:FrameSample|null=null,lastText=-Infinity,aborted='';
-  const gpu=new GpuTimer(c.renderer,new URLSearchParams(location.search).get('gpu')==='1');
+  const gpuRequested=new URLSearchParams(location.search).get('gpu')==='1';
+  const gpu=new GpuTimer(c.renderer,gpuRequested);
   const trace=new RenderTrace(c.scene,new URLSearchParams(location.search).get('diagnostics')==='1');
   const abortVisibility=()=>{if(document.hidden)aborted='Tab tidak terlihat';};
   const abortResize=()=>{aborted='Ukuran jendela berubah';};
@@ -28,7 +29,7 @@ export function runBenchmark(c:Context):Promise<void>{
       const metrics=summarizeFrames(samples);
       const segments=segmentFrames(samples);
       const slowFrames=[...samples].sort((a,b)=>b.ms-a.ms).slice(0,20);
-      const data={...c.config,timingVersion:2,intervalClock:'performance.now callback start',diagnostics:trace.enabled,hotspots:hotspotFrames(samples),quality:c.quality,dpr:c.ratio,viewport,buffer:[buffer.x,buffer.y],durationMs:duration,settleMs:warm,complete:!aborted,abortReason:aborted||null,metrics,segments,slowFrames,gpuSupported:gpu.supported,rawSamples:samples};
+      const data={...c.config,timingVersion:2,intervalClock:'performance.now callback start',diagnostics:trace.enabled,hotspots:hotspotFrames(samples),quality:c.quality,dpr:c.ratio,viewport,buffer:[buffer.x,buffer.y],durationMs:duration,settleMs:warm,complete:!aborted,abortReason:aborted||null,metrics,segments,slowFrames,gpuRequested,gpuSupported:gpuRequested?gpu.supported:null,rawSamples:samples};
       const line=(n:number)=>n.toFixed(1);
       report.textContent=(aborted?'Pengujian dibatalkan: '+aborted+'\nHasil parsial, jangan digunakan untuk perbandingan.\n':'Benchmark selesai\n')+
         'Preset: '+c.quality+' | DPR '+c.ratio.toFixed(2)+' | '+buffer.x+' × '+buffer.y+'\n'+
@@ -64,11 +65,13 @@ export function runBenchmark(c:Context):Promise<void>{
         const query=elapsed>=warm?gpu.begin():null;
         try{const counts=c.render();sample.hidden=counts.hidden;sample.castersExcluded=counts.casters;}finally{gpu.end(query,sample);}
         sample.cpuMs=performance.now()-renderStart;
+        sample.callbackDelayMs=now-rafNow;
         sample.programs=c.renderer.info.programs?.length??0;
         if(trace.enabled)sample.trace=trace.end(sample.routeM??0,sample.programs-programsBefore);
         sample.calls=c.renderer.info.render.calls;sample.triangles=c.renderer.info.render.triangles;last=sample;
         previous=elapsed>=warm?now:null;previousRaf=elapsed>=warm?rafNow:null;
         if(now-lastText>250){lastText=now;status.textContent=elapsed<warm?'Stabilisasi...':'Benchmark '+Math.floor(t*100)+'%';}
+        sample.callbackWorkMs=performance.now()-now;
         requestAnimationFrame(tick);
       }catch(e){aborted=String(e);finish();}
     }

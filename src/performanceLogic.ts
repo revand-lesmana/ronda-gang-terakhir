@@ -1,6 +1,6 @@
 export function benchmarkRatio(raw:string|null){const n=raw===null||raw.trim()===''?.85:Number(raw);return Number.isFinite(n)?Math.max(.5,Math.min(1.5,n)):.85;}
 export function benchmarkQuality(raw:string|null):'low'|'balanced'|'high'{return raw==='low'||raw==='balanced'?raw:'high';}
-export type FrameSample={ms:number;calls:number;triangles:number;atMs?:number;routeM?:number;x?:number;z?:number;prepareMs?:number;cpuMs?:number;gpuMs?:number;shadowRefresh?:boolean;lod?:number;rafMs?:number;programs?:number;hidden?:number;castersExcluded?:number;trace?:{newMeshes:string[];newMaterials:string[];programDelta:number}};
+export type FrameSample={ms:number;calls:number;triangles:number;atMs?:number;routeM?:number;x?:number;z?:number;prepareMs?:number;cpuMs?:number;gpuMs?:number;shadowRefresh?:boolean;lod?:number;rafMs?:number;callbackDelayMs?:number;callbackWorkMs?:number;programs?:number;hidden?:number;castersExcluded?:number;trace?:{newMeshes:string[];newMaterials:string[];programDelta:number}};
 export function detailCellSize(raw:string|null,optimized:boolean){return raw==='16'||raw==='24'||raw==='32'?Number(raw):optimized?24:16;}
 export function shadowInterval(raw:string|null){return raw==='30'?1000/30:raw==='45'?1000/45:0;}
 export function segmentFrames(samples:readonly FrameSample[]){

@@ -21,7 +21,9 @@ const pendingTextures=new Map<string,Promise<THREE.Texture>>();
 function load(path: string, color: boolean, repeat = true) {
   const key=path+':'+color+':'+repeat;
   const existing=pendingTextures.get(key);if(existing)return existing;
-  const pending=loader.loadAsync(ROOT + path).then(t => {
+  const preferWebp=import.meta.env.VITE_LOSSLESS_TEXTURES==='1' && new URLSearchParams(location.search).get('textures')!=='png' && /^decals\/.*\.png$/.test(path);
+  const task=preferWebp?loader.loadAsync(ROOT+path.replace(/\.png$/,'.webp')).catch(()=>loader.loadAsync(ROOT+path)):loader.loadAsync(ROOT+path);
+  const pending=task.then(t => {
     t.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.wrapS = t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
     t.anisotropy = 4;
@@ -175,7 +177,9 @@ export class PbrController {
       const key = s.mesh.name.replace(/^batch_/, '');
       if (s.decal) {
         const i = Number(key.slice('decal_'.length));
-        s.next = new THREE.MeshStandardMaterial({map: await decalMap(DECALS[i]), transparent:true, alphaTest:.05, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-1, roughness:.96, metalness:0});
+        let shared=this.shared.get(key);
+        if(!shared){shared=decalMap(DECALS[i]).then(map=>new THREE.MeshStandardMaterial({map,transparent:true,alphaTest:.05,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1,roughness:.96,metalness:0}));this.shared.set(key,shared);}
+        s.next=await shared;
       } else if (s.mesh.name === 'ground') {
         const results = await Promise.allSettled(GROUND_IDS.map(groundMaps));
         if (results.some(r => r.status === 'rejected')) {

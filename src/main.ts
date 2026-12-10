@@ -15,6 +15,7 @@ import { ShadowRefresh, nearestAudible } from './livingLogic';
 import { runBenchmark } from './benchmark';
 import { benchmarkRatio, benchmarkQuality, detailCellSize, shadowInterval } from './performanceLogic';
 import { prewarmStatic, resourceProfile, ShadowBudget } from './hotfix';
+import { StaticVisibility } from './refinement';
 
 async function bootstrap() {
 const startButton = document.getElementById('startBtn') as HTMLButtonElement;
@@ -35,7 +36,10 @@ const hotfix=!classic && params.get('hotfix')!=='0';
 const cells=detailCellSize(params.get('batch'),optimized);
 const shadowMs=shadowInterval(params.get('shadowHz'));
 const shadowBudget=new ShadowBudget(shadowMs);
-const prewarmEnabled=hotfix && params.get('prewarm')!=='0';
+const refined=!classic && params.get('refine')!=='0';
+const prewarmEnabled=hotfix && (refined ? params.get('prewarm')==='1' : params.get('prewarm')!=='0');
+const visibilityEnabled=refined && params.get('visibility')==='1';
+const casterEnabled=refined && params.get('caster')==='1';
 let initialQuality:Quality='balanced';
 try{const q=localStorage.getItem('ronda.graphics');if(q==='low'||q==='balanced'||q==='high')initialQuality=q;}catch{}
 if(benchmarkMode)initialQuality=benchmarkQuality(params.get('quality'));
@@ -108,6 +112,7 @@ scene.traverse((o) => {
   const solid = ['batch_plaster', 'batch_plasterDamp', 'batch_brick', 'batch_roof', 'batch_wood', 'batch_woodPainted', 'batch_plain', 'batch_model'];
   o.castShadow = !o.userData.lodDetail && (solid.includes(o.name) || ['batch_vehiclePaint','batch_vehicleRubber','batch_vehicleMetal','batch_vehicleSeat'].includes(o.name) || (classic && o.name === 'batch_leaf'));
 });
+const visibility = new StaticVisibility(scene,visibilityEnabled,casterEnabled);
 const anomalies = new Anomalies(scene, refs);
 const player = new Player(camera);
 const audio = new Audio();
@@ -326,11 +331,12 @@ $('startBtn').onclick = () => {
     benchmarkRunning=true;$('intro').classList.add('hidden');
     void runBenchmark({
       renderer,scene,camera,flash,quality,ratio:fixedRatio,
-      config:{ version:'0.9.1',optimized,hotfix,cells,shadowMs,prewarmEnabled,staticWarmupCount,staticWarmupMs,resources:resourceProfile(),seed:42,weather,spatial,upgrade,living:livingEnabled,pacing,adaptive:false,shadow:renderer.shadowMap.enabled,models:modelStatus,pbr:pbr.status,warmupStatus,warmupMs,warmupAssetsMs,warmupShaderMs,bootReadyMs },
+      config:{ version:'0.9.2',optimized,hotfix,refined,cells,shadowMs,visibilityEnabled,casterEnabled,textureFormat:import.meta.env.VITE_LOSSLESS_TEXTURES==='1' && params.get('textures')!=='png'?'lossless-webp-with-png-fallback':'png',prewarmEnabled,staticWarmupCount,staticWarmupMs,resources:resourceProfile(),seed:42,weather,spatial,upgrade,living:livingEnabled,pacing,adaptive:false,shadow:renderer.shadowMap.enabled,models:modelStatus,pbr:pbr.status,warmupStatus,warmupMs,warmupAssetsMs,warmupShaderMs,bootReadyMs },
       prepare(now:number){sky?.follow(camera.position);detailLOD.update(camera.position,quality,now);contacts?.updateCat(ambient.catPos,0);renderer.shadowMap.autoUpdate=false;
         const refresh=flash.visible&&renderer.shadowMap.enabled&&shadowBudget.allow(now);
         if(refresh)renderer.shadowMap.needsUpdate=true;
         return {shadowRefresh:refresh,lod:detailLOD.visible};},
+      render(){return visibility.render(renderer,scene,camera,flash);},
     }).finally(()=>{benchmarkRunning=false;benchmarkFinished=true;});
     return;
   }
@@ -444,7 +450,7 @@ function frame(now: number) {
       renderer.shadowMap.autoUpdate = !paused && flash.visible && !pacing;
       if (pacing && !paused && flash.visible && renderer.shadowMap.enabled && shadowRefresh.shouldRefresh(now,camera.position,camera.quaternion) && shadowBudget.allow(now)) renderer.shadowMap.needsUpdate=true;
     }
-    renderer.render(scene, camera);
+    visibility.render(renderer,scene,camera,flash);
     lastRender = now;
     rendered++;
   }
@@ -479,7 +485,7 @@ function frame(now: number) {
   if (showPerf && now - perfStart >= 1000) {
     const fps = Math.round(rendered * 1000 / (now - perfStart));
     const info = renderer.info.render;
-    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : livingEnabled ? (optimized ? (hotfix?'v0.9.1 hotfix':'v0.9 optimized') : 'v0.8 comparison') : upgrade ? 'v0.7.1 polish' : weather ? 'v0.6 weathered' : 'v0.5 cinematic'} | ${ratioForRender().toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}${upgrade ? ` | detail LOD ${detailLOD.visible}/${detailLOD.total}` : ''}`;
+    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : livingEnabled ? (optimized ? (hotfix?(refined?'v0.9.2 refinement':'v0.9.1 comparison'):'v0.9 optimized') : 'v0.8 comparison') : upgrade ? 'v0.7.1 polish' : weather ? 'v0.6 weathered' : 'v0.5 cinematic'} | ${ratioForRender().toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}${upgrade ? ` | detail LOD ${detailLOD.visible}/${detailLOD.total}` : ''}`;
     if (living) perfEl.textContent += `\nliving ${living.stats()} | shadow ${pacing?'paced':'full'}`;
     perfEl.textContent += `\n${frameStats()}\nF #${toggleCount}: ${toggleCount ? toggleFrameMs.toFixed(1) + ' ms peak' : '--'} | warmup ${warmupStatus} ${Math.round(warmupMs)} ms (${Math.round(warmupAssetsMs)} assets / ${Math.round(warmupShaderMs)} shaders) | static ${Math.round(staticWarmupMs)} ms`;
     perfStart = now; rendered = 0;

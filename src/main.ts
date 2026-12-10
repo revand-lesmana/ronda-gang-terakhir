@@ -12,6 +12,8 @@ import { createContactShadows, configureLampGlow, AdaptiveResolution, renderBoun
 import { createWeatherSky } from './weathering';
 import { DetailLOD } from './architecture';
 import { ShadowRefresh, nearestAudible } from './livingLogic';
+import { runBenchmark } from './benchmark';
+import { benchmarkRatio, benchmarkQuality } from './performanceLogic';
 
 async function bootstrap() {
 const startButton = document.getElementById('startBtn') as HTMLButtonElement;
@@ -23,7 +25,11 @@ const spatial = weather && params.get('spatial') !== '0';
 const upgrade = weather && params.get('assets') !== 'classic';
 const livingEnabled = upgrade && params.get('living') !== '0';
 const pacing = !classic && params.get('pacing') !== '0';
-const adaptiveEnabled = !classic && params.get('adaptive') !== '0';
+const optimized = !classic && params.get('opt') !== '0';
+const benchmarkMode = params.get('benchmark') === '1';
+const adaptiveEnabled = !benchmarkMode && !classic && params.get('adaptive') !== '0';
+const fixedRatio = benchmarkRatio(params.get('dpr'));
+const bootStart=performance.now();
 const models = await loadModels(upgrade);
 const modelStatus = `GLB ${Object.keys(models).length}/${MODEL_IDS.length}${upgrade ? (models.scooter?.userData.assetVersion === 3 ? ' | motor v3' : ' | motor fallback') : ''}`;
 const $ = (id: string) => document.getElementById(id)!;
@@ -66,19 +72,19 @@ flash.shadow.bias = -0.00015;
 flash.shadow.normalBias = 0.025;
 
 // Optional deterministic scenery for comparisons; default random behaviour remains intact.
-const seedText = new URLSearchParams(location.search).get('worldSeed');
+const seedText = benchmarkMode ? '42' : params.get('worldSeed');
 function buildScenery() {
-  if (seedText === null || !Number.isFinite(Number(seedText))) return buildWorld(scene, models, weather, spatial, upgrade, livingEnabled);
+  if (seedText === null || !Number.isFinite(Number(seedText))) return buildWorld(scene, models, weather, spatial, upgrade, livingEnabled, optimized);
   const original = Math.random;
   let state = Number(seedText) >>> 0;
   Math.random = () => { state = (Math.imul(1664525, state) + 1013904223) >>> 0; return state / 4294967296; };
-  try { return buildWorld(scene, models, weather, spatial, upgrade, livingEnabled); } finally { Math.random = original; }
+  try { return buildWorld(scene, models, weather, spatial, upgrade, livingEnabled, optimized); } finally { Math.random = original; }
 }
 const refs = buildScenery();
 // Capture static obstacles before Anomalies registers its dynamic colliders.
-const contacts = classic ? null : createContactShadows(scene, CIRCLES.filter(c => c.on !== false));
+const contacts = classic ? null : createContactShadows(scene, CIRCLES.filter(c => c.on !== false), optimized);
 if (!classic) configureLampGlow(refs.lamps);
-const pbr = new PbrController(scene, weather, upgrade);
+const pbr = new PbrController(scene, weather, upgrade, optimized);
 const detailLOD = new DetailLOD(scene, upgrade && spatial && params.get('lod') !== '0');
 const sky = weather ? createWeatherSky(scene) : null;
 const stars = scene.getObjectByName('stars') as THREE.Points;
@@ -105,15 +111,18 @@ let houseAudio = { gain:0, pan:0 };
 const QUALITY = { low: { ratio: 0.85, shadows: false }, balanced: { ratio: 1.25, shadows: false }, high: { ratio: 1.75, shadows: true } } as const;
 let quality: Quality = 'balanced';
 try { const saved = localStorage.getItem('ronda.graphics'); if (saved === 'low' || saved === 'balanced' || saved === 'high') quality = saved; } catch { /* storage can be blocked */ }
+if (benchmarkMode) quality=benchmarkQuality(params.get('quality'));
 const qualityInputs = [$('qualityIntro'), $('qualityPause')] as HTMLSelectElement[];
+if(benchmarkMode) qualityInputs.forEach(input=>input.disabled=true);
 const film = $('filmLook');
-const scale = new AdaptiveResolution(renderBounds(quality, devicePixelRatio, classic), adaptiveEnabled);
+const scale = new AdaptiveResolution(renderBounds(quality, devicePixelRatio, classic), adaptiveEnabled, optimized);
+function ratioForRender(){return benchmarkMode ? fixedRatio : scale.ratio;}
 function resizeRender() {
   const width=Math.max(2,innerWidth),height=Math.max(2,innerHeight);
   if (pacing) {
-    renderer.setDrawingBufferSize(width,height,scale.ratio);
+    renderer.setDrawingBufferSize(width,height,ratioForRender());
     renderer.domElement.style.width=width+'px'; renderer.domElement.style.height=height+'px';
-  } else { renderer.setPixelRatio(scale.ratio); renderer.setSize(width,height); }
+  } else { renderer.setPixelRatio(ratioForRender()); renderer.setSize(width,height); }
   shadowRefresh.invalidate();
 }
 function setFilm(q: Quality, morning = 0) {
@@ -136,7 +145,7 @@ function applyQuality(next: Quality) {
   resizeRender();
   setFilm(next, Number(film.dataset.dawn || 0));
   qualityInputs.forEach((input) => { input.value = next; });
-  try { localStorage.setItem('ronda.graphics', next); } catch { /* optional */ }
+  if(!benchmarkMode) try { localStorage.setItem('ronda.graphics', next); } catch { /* optional */ }
 }
 qualityInputs.forEach((input) => input.addEventListener('change', () => {
   applyQuality(input.value as Quality);
@@ -213,7 +222,7 @@ function updateSpook(dt: number) {
 
 const START = { x: 2, z: 0, yaw: -Math.PI / 2 };
 player.reset(START.x, START.z, START.yaw);
-game.prepareRound();
+if(benchmarkMode) anomalies.reset(); else game.prepareRound();
 
 const lock = () => { renderer.domElement.requestPointerLock()?.catch?.(() => {}); };
 // Precompile the actual ON/OFF lighting variants after PBR material swaps.
@@ -221,10 +230,12 @@ const resumeButton = $('resumeBtn') as HTMLButtonElement;
 const startLabel = startButton.textContent;
 let warmupRunning = false, warmupRevision = 0;
 let warmupStatus = params.get('warmup') === '0' ? 'disabled' : 'pending';
-let warmupMs = 0;
+let warmupMs = 0, warmupAssetsMs = 0, warmupShaderMs = 0;
+let warmedQuality: Quality | null = null;
 function requestWarmup() {
   warmupRevision++;
   if (warmupRunning) return;
+  if (optimized && warmedQuality === quality && warmupStatus === 'ready') return;
   if (params.get('warmup') === '0') { startButton.disabled = false; return; }
   warmupRunning = true;
   startButton.disabled = true;
@@ -237,7 +248,10 @@ function requestWarmup() {
       do {
         revision = warmupRevision;
         warmupStatus = 'warming';
+        const assetStart=performance.now();
         if (quality !== 'low') await pbr.whenReady();
+        warmupAssetsMs=performance.now()-assetStart;
+        const shaderStart=performance.now();
         if (revision !== warmupRevision) continue;
         const wasVisible = flash.visible;
         const wasAutoUpdate = renderer.shadowMap.autoUpdate;
@@ -246,7 +260,8 @@ function requestWarmup() {
           sky?.follow(camera.position);
           // compileAsync prepares programs; real renders also initialize textures,
           // shadow targets and draw-time shader variants under the menu overlay.
-          for (const on of [true, false]) {
+          // Both actual light variants must still be rendered. Finish on the real state.
+          for (const on of optimized ? [!wasVisible, wasVisible] : [true, false]) {
             flash.visible = on;
             renderer.shadowMap.autoUpdate = on && renderer.shadowMap.enabled;
             await renderer.compileAsync(scene, camera);
@@ -259,24 +274,46 @@ function requestWarmup() {
         }
         // Restore the real visible scene before enabling gameplay.
         if (revision === warmupRevision) {
-          if (flash.visible && renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
-          renderer.render(scene, camera);
+          if (!optimized) {
+            if (flash.visible && renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
+            renderer.render(scene, camera);
+          }
+          warmupShaderMs=performance.now()-shaderStart;
         }
       } while (revision !== warmupRevision);
-      warmupStatus = 'ready';
+      warmupStatus = 'ready'; warmedQuality=quality;
     } catch (error) {
       warmupStatus = 'fallback';
       console.warn('[RONDA flashlight warmup]', error);
     } finally {
       warmupMs = performance.now() - begin;
       warmupRunning = false;
-      startButton.textContent = startLabel;
+      startButton.textContent = benchmarkMode ? 'Mulai Benchmark' : startLabel;
       startButton.disabled = false;
       resumeButton.disabled = false;
     }
   })();
 }
-$('startBtn').onclick = () => { audio.start(); started = true; paused = false; $('intro').classList.add('hidden'); lock(); hint('Senter menyala. Tekan F untuk mematikan atau menyalakannya.', 5); };
+let benchmarkRunning=false, benchmarkFinished=false;
+if(benchmarkMode) {
+  $('intro').querySelector('h2')!.textContent='Benchmark rendering · 30 detik · seed 42';
+  $('intro').querySelector('.quote')!.textContent='Jalur kamera otomatis. Anomali dan simulasi gameplay tidak berjalan. Jangan pindah tab atau ubah ukuran jendela.';
+  startButton.textContent='Mulai Benchmark';
+  $('benchmarkLink').classList.add('hidden');
+}
+$('startBtn').onclick = () => {
+  if(benchmarkMode){
+    if(warmupRunning || benchmarkRunning || benchmarkFinished)return;
+    benchmarkRunning=true;$('intro').classList.add('hidden');
+    void runBenchmark({
+      renderer,scene,camera,flash,quality,ratio:fixedRatio,
+      config:{ version:'0.9.0',optimized,seed:42,weather,spatial,upgrade,living:livingEnabled,pacing,adaptive:false,shadow:renderer.shadowMap.enabled,models:modelStatus,pbr:pbr.status,warmupStatus,warmupMs,warmupAssetsMs,warmupShaderMs,bootMs:performance.now()-bootStart },
+      prepare(now:number){sky?.follow(camera.position);detailLOD.update(camera.position,quality,now);contacts?.updateCat(ambient.catPos,0);renderer.shadowMap.autoUpdate=false;if(flash.visible&&renderer.shadowMap.enabled)renderer.shadowMap.needsUpdate=true;},
+    }).finally(()=>{benchmarkRunning=false;benchmarkFinished=true;});
+    return;
+  }
+  audio.start(); started = true; paused = false; $('intro').classList.add('hidden'); lock(); hint('Senter menyala. Tekan F untuk mematikan atau menyalakannya.', 5);
+};
 $('resumeBtn').onclick = () => { audio.start(); paused = false; $('pause').classList.add('hidden'); lock(); };
 $('restartBtn').onclick = () => restart();
 renderer.domElement.addEventListener('click', () => { if (started && !paused && !document.pointerLockElement) lock(); });
@@ -286,7 +323,7 @@ document.addEventListener('pointerlockchange', () => {
   }
 });
 addEventListener('keydown', (e) => {
-  if (e.code === 'KeyF' && !e.repeat && started && !paused) {
+  if (!benchmarkMode && e.code === 'KeyF' && !e.repeat && started && !paused) {
     flash.visible = !flash.visible;
     shadowRefresh.invalidate();
     if (flash.visible && renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate=true;
@@ -370,6 +407,7 @@ function frameStats() {
   return `frame ${frameTimes[frameTimes.length - 1].toFixed(1)} ms | max ${slow[0].toFixed(1)} ms | 1% low ${Math.round(low)} FPS`;
 }
 function frame(now: number) {
+  if(benchmarkRunning || benchmarkFinished){requestAnimationFrame(frame);return;}
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (!paused) stepSim(dt);
   if (hintT > 0) { hintT -= dt; if (hintT <= 0) hintEl.style.opacity = '0'; }
@@ -419,9 +457,9 @@ function frame(now: number) {
   if (showPerf && now - perfStart >= 1000) {
     const fps = Math.round(rendered * 1000 / (now - perfStart));
     const info = renderer.info.render;
-    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : livingEnabled ? 'v0.8 living' : upgrade ? 'v0.7.1 polish' : weather ? 'v0.6 weathered' : 'v0.5 cinematic'} | ${scale.ratio.toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}${upgrade ? ` | detail LOD ${detailLOD.visible}/${detailLOD.total}` : ''}`;
+    perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : livingEnabled ? (optimized ? 'v0.9 optimized' : 'v0.8 comparison') : upgrade ? 'v0.7.1 polish' : weather ? 'v0.6 weathered' : 'v0.5 cinematic'} | ${ratioForRender().toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}${upgrade ? ` | detail LOD ${detailLOD.visible}/${detailLOD.total}` : ''}`;
     if (living) perfEl.textContent += `\nliving ${living.stats()} | shadow ${pacing?'paced':'full'}`;
-    perfEl.textContent += `\n${frameStats()}\nF #${toggleCount}: ${toggleCount ? toggleFrameMs.toFixed(1) + ' ms peak' : '--'} | warmup ${warmupStatus} ${Math.round(warmupMs)} ms`;
+    perfEl.textContent += `\n${frameStats()}\nF #${toggleCount}: ${toggleCount ? toggleFrameMs.toFixed(1) + ' ms peak' : '--'} | warmup ${warmupStatus} ${Math.round(warmupMs)} ms (${Math.round(warmupAssetsMs)} assets / ${Math.round(warmupShaderMs)} shaders)`;
     perfStart = now; rendered = 0;
   }
   requestAnimationFrame(frame);
@@ -433,7 +471,7 @@ requestAnimationFrame(frame);
 (window as any).__ronda = {
   game, player, anomalies, ambient, refs, ROUTE_LEN,
   perfStats: () => ({ warmupStatus, warmupMs, toggleCount, toggleFrameMs, frameTimes: [...frameTimes] }),
-  visualStats: () => ({ classic, weather, spatial, upgrade, livingEnabled, pacing, livingStats: living?.stats(), lod: detailLOD.visible, quality, ratio: scale.ratio, adaptive: adaptiveEnabled, contacts: contacts?.count ?? 0 }),
+  visualStats: () => ({ classic, weather, spatial, upgrade, livingEnabled, pacing, optimized, livingStats: living?.stats(), lod: detailLOD.visible, quality, ratio: scale.ratio, adaptive: adaptiveEnabled, contacts: contacts?.count ?? 0 }),
   /** walk to arc length `s` along the loop, physically, simulating dt steps */
   walkTo(targetS: number, maxSteps = 20000) {
     const dt = 1 / 60;

@@ -158,6 +158,7 @@ export class Ambient {
   private curtains: ReturnType<typeof buildCurtains>;
   private cat = buildCat();
   private catState: CatState = 'sit';
+  private flickByLight = new Map<THREE.PointLight, typeof this.flicks[number]>();
   private catT = 2;
   private catTarget = new THREE.Vector2();
   private catYaw = 0;
@@ -172,6 +173,7 @@ export class Ambient {
 
   constructor(scene: THREE.Scene, private refs: WorldRefs) {
     for (const l of refs.lamps) if (l.userData.flicker) this.flicks.push({ light: l, t: 1 + Math.random() * 3, burst: 0, v: 1, target: 1, hold: 0 });
+    for(const f of this.flicks)this.flickByLight.set(f.light,f);
     this.curtains = buildCurtains(refs.curtainSpots);
     if (this.curtains) scene.add(this.curtains.mesh);
     scene.add(this.cat.root);
@@ -219,7 +221,7 @@ export class Ambient {
       this.buzz = Math.max(this.buzz, (f.burst > 0 ? 1 : 0.25) * Math.max(0, 1 - d / 14));
     }
     for (const l of this.refs.lamps) {
-      const fl = this.flicks.find((f) => f.light === l);
+      const fl = this.flickByLight.get(l);
       const v = (fl ? fl.v : 1) * this.spook;
       l.intensity = l.userData.base * l.userData.dawnF * v;
       if (fl || this.spook < 1 || l.userData.spooked) {

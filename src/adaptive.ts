@@ -13,7 +13,8 @@ export class AdaptiveResolution {
   private fast = 0;
   private bounds: Bounds;
   private enabled: boolean;
-  constructor(bounds: Bounds, enabled = true) { this.bounds = bounds; this.enabled = enabled; this.ratio = bounds.max; }
+  private stableRecovery: boolean;
+  constructor(bounds: Bounds, enabled = true, stableRecovery = false) { this.bounds = bounds; this.enabled = enabled; this.stableRecovery=stableRecovery; this.ratio = bounds.max; }
   reset(bounds: Bounds) { this.bounds = bounds; this.ratio = bounds.max; this.clearSamples(); }
   clearSamples() { this.slow = 0; this.fast = 0; }
   /** Called once per ~2s of uninterrupted active gameplay. */
@@ -22,7 +23,7 @@ export class AdaptiveResolution {
     const { min, max, target } = this.bounds;
     this.slow = fps < target * .84 ? this.slow + 1 : 0;
     // A 60 Hz screen cannot exceed 60 FPS, so allow recovery near the target.
-    this.fast = fps >= target * .98 ? this.fast + 1 : 0;
+    this.fast = fps >= target * (this.stableRecovery ? 1.08 : .98) ? this.fast + 1 : 0;
     let next = this.ratio;
     if (this.slow >= 2) next = Math.max(min, Math.round((next - .10) * 100) / 100);
     else if (this.fast >= 5) next = Math.min(max, Math.round((next + .05) * 100) / 100);

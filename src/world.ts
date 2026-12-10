@@ -37,7 +37,7 @@ function inHouse(x: number, z: number, pad = 0) {
   return false;
 }
 
-export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = false, spatial = false, upgrade = false, livingEnabled = false): WorldRefs {
+export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = false, spatial = false, upgrade = false, livingEnabled = false, optimized = false): WorldRefs {
   // Textured masonry and wood react to the flashlight with subtle surface relief.
   const surface = (map: THREE.Texture, bumpScale: number, shininess: number) => new THREE.MeshPhongMaterial({
     map, bumpMap: map, bumpScale, vertexColors: true, shininess, specular: 0x181818,
@@ -60,16 +60,17 @@ export function buildWorld(scene: THREE.Scene, models: Models = {}, weather = fa
     const brick = weatheredBrick();
     mats.brick = new THREE.MeshPhongMaterial({map:brick, bumpMap:brick, bumpScale:.008, shininess:7, specular:0x171717, vertexColors:true});
     oldBrick.dispose();
-    (mats.plaster as THREE.MeshPhongMaterial).bumpScale = .005;
+    (mats.plaster as THREE.MeshPhongMaterial).bumpScale = optimized ? .0025 : .005;
     applyWallWeather(mats.plaster as THREE.MeshPhongMaterial, 'plaster'); applyWallWeather(mats.brick as THREE.MeshPhongMaterial, 'brick');
     mats.foliage = new THREE.MeshLambertMaterial({map:foliageTexture(), vertexColors:true, side:THREE.DoubleSide, alphaTest:.52});
   }
   if (upgrade) {
     const standard=(roughness:number,metalness=0)=>new THREE.MeshStandardMaterial({vertexColors:true,roughness,metalness,side:THREE.DoubleSide});
-    mats.vehiclePaint=standard(.34,.12); mats.vehicleRubber=standard(.92); mats.vehicleSeat=standard(.86); mats.vehicleMetal=standard(.45,.5); mats.vehicleLens=standard(.24,.04);
+    mats.vehiclePaint=standard(optimized?.28:.34,.12); mats.vehicleRubber=standard(.92); mats.vehicleSeat=standard(optimized?.93:.86); mats.vehicleMetal=standard(.45,.5); mats.vehicleLens=standard(optimized?.18:.24,.04);
+    if(optimized) { (mats.vehiclePaint as THREE.MeshStandardMaterial).envMapIntensity=.55; }
     mats.drain=standard(.94); mats.archTrim=standard(.83);
   }
-  const B = new Batcher(mats, spatial);
+  const B = new Batcher(mats, spatial, optimized);
   const livingHouses: LivingHouse[] = [];
   const curtainSpots: Anchor[] = [];
   const porchPropsEnabled = !new URLSearchParams(location.search).has('legacyModels');

@@ -16,12 +16,12 @@ export function configureLampGlow(lamps: THREE.PointLight[]) {
 /** Soft grounding decals. Static colliders are captured before dynamic anomalies exist.
  * One instanced plane draw + one dynamic cat plane; no extra light or shadow map.
  */
-export function createContactShadows(scene: THREE.Scene, obstacles: readonly Circle[]) {
+export function createContactShadows(scene: THREE.Scene, obstacles: readonly Circle[], optimized = false) {
   const canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
   const ctx = canvas.getContext('2d')!;
   const gradient = ctx.createRadialGradient(32,32,2,32,32,31);
-  gradient.addColorStop(0,'rgba(0,0,0,.8)');
-  gradient.addColorStop(.35,'rgba(0,0,0,.48)');
+  gradient.addColorStop(0,optimized?'rgba(0,0,0,.69)':'rgba(0,0,0,.8)');
+  gradient.addColorStop(.35,optimized?'rgba(0,0,0,.32)':'rgba(0,0,0,.48)');
   gradient.addColorStop(1,'rgba(0,0,0,0)');
   ctx.fillStyle = gradient; ctx.fillRect(0,0,64,64);
   const map = new THREE.CanvasTexture(canvas);
@@ -34,7 +34,7 @@ export function createContactShadows(scene: THREE.Scene, obstacles: readonly Cir
   for (let i=0;i<obstacles.length;i++) {
     const c=obstacles[i];
     transform.position.set(c.x,.012,c.z);
-    transform.scale.set(c.r*2.45,1,c.r*2.45);
+    transform.scale.set(c.r*(optimized?2.15:2.45),1,c.r*(optimized?2.15:2.45));
     transform.updateMatrix(); staticMesh.setMatrixAt(i,transform.matrix);
   }
   staticMesh.instanceMatrix.needsUpdate=true; staticMesh.computeBoundingSphere();

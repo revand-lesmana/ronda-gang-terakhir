@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /** Collects static geometry per material and merges it into a handful of draw calls. */
 export class Batcher {
@@ -10,7 +10,7 @@ export class Batcher {
     const before = this.suppressed; this.suppressed = true;
     try { fn(); } finally { this.suppressed = before; }
   }
-  constructor(private materials: Record<string, THREE.Material>, private spatial = false) {}
+  constructor(private materials: Record<string, THREE.Material>, private spatial = false, private optimized = false) {}
 
   put(key: string, color: number, geo: THREE.BufferGeometry, m: THREE.Matrix4, preserveColor = false, detail = false) {
     if (this.suppressed) { geo.dispose(); return; }
@@ -32,7 +32,7 @@ export class Batcher {
     let groupKey = key + (detail ? ':detail' : '');
     if (this.spatial && (detail || ['plaster','plasterDamp','brick','roof','wood','woodPainted','plain','model','leaf','foliage','vehiclePaint','vehicleRubber','vehicleSeat','vehicleMetal','vehicleLens','drain','archTrim'].includes(key))) {
       g.computeBoundingBox(); const b = g.boundingBox!;
-      const cell = detail ? 16 : 28;
+      const cell = detail ? (this.optimized ? 24 : 16) : 28;
       groupKey += ':' + Math.floor((b.min.x+b.max.x)*.5/cell) + ':' + Math.floor((b.min.z+b.max.z)*.5/cell);
     }
     if (!this.groups.has(groupKey)) this.groups.set(groupKey, {materialKey:key,geos:[],detail});
@@ -41,9 +41,11 @@ export class Batcher {
 
   build(scene: THREE.Object3D) {
     for (const {materialKey:key, geos, detail} of this.groups.values()) {
-      const merged = mergeGeometries(geos, false);
+      let merged = mergeGeometries(geos, false);
       for (const g of geos) g.dispose();
       if (!merged) continue;
+      // Weld identical full-attribute vertices only: preserve UV seams, normals and colors.
+      if (this.optimized) { const indexed=mergeVertices(merged,1e-6); merged.dispose(); merged=indexed; }
       merged.computeBoundingBox(); merged.computeBoundingSphere();
       const mesh = new THREE.Mesh(merged, this.materials[key]);
       mesh.matrixAutoUpdate = false;

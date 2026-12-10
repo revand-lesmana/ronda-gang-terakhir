@@ -34,6 +34,7 @@
   .controls button{font:12px sans-serif;padding:5px 9px;border-width:1px}
   @media(max-height:670px){.ov{justify-content:flex-start;padding:15px}.ov h1{font-size:34px}.ov h2,.ctrl,.quote{margin-bottom:12px}}
   #perf{position:fixed;top:12px;left:12px;z-index:7;font:12px monospace;color:#e6e6da;background:#000a;padding:6px;pointer-events:none;white-space:pre}
+  #benchmarkLink{color:#c6b99b;font:14px sans-serif;margin-top:16px} #benchmarkLink.hidden{display:none} #benchmarkStatus{position:fixed;left:16px;bottom:16px;z-index:8;background:#000b;padding:10px;color:#eee;font:14px monospace;pointer-events:none} #benchmarkResult pre{max-height:42vh;overflow:auto;text-align:left;font:13px monospace;white-space:pre-wrap;max-width:90vw} #benchmarkResult a{color:#d9caab;margin:12px} #benchmarkResult button{font-size:15px;margin:6px}
   #end h1{color:#3a2a1a;text-shadow:none}
 </style>
 </head>
@@ -46,7 +47,7 @@
 <div id="perf" hidden></div>
 <div class="ov" id="intro">
   <h1>RONDA: Gang Terakhir</h1>
-  <h2>Ronda malam di kampung, tengah malam · v0.8</h2>
+  <h2>Ronda malam di kampung, tengah malam · v0.9</h2>
   <div class="quote">"Kalau semuanya aman, lanjutkan ronda sampai kembali ke pos. Kalau melihat sesuatu yang aneh, putar balik lewat jalan tadi."</div>
   <div class="ctrl">WASD — berjalan &nbsp;·&nbsp; Shift — lari &nbsp;·&nbsp; Mouse — melihat &nbsp;·&nbsp; F — senter &nbsp;·&nbsp; ESC — jeda<br>Mulai ronda lewat <b>Gang Mawar</b>. Delapan ronda benar berturut-turut menyelesaikan malam.</div>
   <label class="graphics">Kualitas grafis <select id="qualityIntro"><option value="low">Low</option><option value="balanced" selected>Balanced</option><option value="high">High — bayangan senter</option></select></label>
@@ -57,6 +58,7 @@
     <button type="button" id="resetControlsIntro">Reset kontrol</button>
   </fieldset>
   <button id="startBtn">Mulai Ronda</button>
+  <a id="benchmarkLink" href="?benchmark=1&quality=high&dpr=0.85">Performance benchmark (High · 0,85× DPR)</a>
 </div>
 <div class="ov hidden" id="pause">
   <h1>Jeda</h1><h2>Ronda masih berlangsung...</h2>
@@ -74,6 +76,8 @@
   <h2 style="color:#5a4a3a">Fajar menyingsing di kampung.</h2>
   <button id="restartBtn">Mulai Lagi</button>
 </div>
+<div id="benchmarkStatus" hidden></div>
+<div id="benchmarkResult" class="ov hidden"><h1>Benchmark</h1><pre id="benchmarkReport"></pre><button id="benchmarkSave" type="button">Unduh JSON</button><a href="?perf=1&worldSeed=42">Kembali ke game</a><a id="benchmarkRetry" href="?benchmark=1&quality=high&dpr=0.85">Ulangi benchmark</a></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

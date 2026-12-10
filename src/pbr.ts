@@ -124,7 +124,7 @@ export class PbrController {
   private pending = 0;
   private ready: Promise<void> = Promise.resolve();
   private shared = new Map<string, Promise<THREE.Material>>();
-  constructor(scene: THREE.Scene, private weather = false, private upgrade = false) {
+  constructor(scene: THREE.Scene, private weather = false, private upgrade = false, private optimized = false) {
     scene.traverse(o => {
       if (!(o instanceof THREE.Mesh) || Array.isArray(o.material)) return;
       const key = o.name.replace(/^batch_/, '');
@@ -173,7 +173,7 @@ export class PbrController {
             const t = await maps(SURFACES[key as keyof typeof SURFACES]);
             for (const map of [t.base,t.normal,t.rough]) map.repeat.setScalar(1 / TILE[key]);
             const plaster = key === 'plaster' || key === 'plasterDamp';
-            const normalStrength = this.weather && plaster ? .21 : .65;
+            const normalStrength = this.weather && plaster ? (this.optimized ? .115 : .21) : .65;
             const material = new THREE.MeshStandardMaterial({map:t.base, normalMap:t.normal, roughnessMap:t.rough, normalScale:new THREE.Vector2(normalStrength,normalStrength), roughness:1, metalness:0, vertexColors:true});
             if (this.weather && plaster) applyWallWeather(material,'plaster');
             return material;

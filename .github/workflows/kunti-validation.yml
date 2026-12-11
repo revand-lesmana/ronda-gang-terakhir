@@ -1,0 +1,51 @@
+name: Kunti Phase 1 Validation only
+on:
+  push:
+    branches:
+      - feature/kunti-living-anomaly-phase1
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+      - name: Verify Kunti GLB reproducibility
+        run: |
+          sha256sum assets/models/kunti/kunti.glb > /tmp/kunti.sha
+          node tools/generate_kunti.mjs
+          sha256sum -c /tmp/kunti.sha
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Visual logic tests
+        run: npm run test:visual
+      - name: Generate lossless WebP decals
+        run: |
+          python -m pip install --disable-pip-version-check Pillow==12.3.0
+          python tools/lossless_decals.py
+      - name: Build
+        run: VITE_LOSSLESS_TEXTURES=1 npm run build
+      - name: Verify output and assets
+        run: |
+          test -s dist/index.html
+          test -s dist/assets/props/misc/pocong.glb
+          test -s dist/assets/models/phase3/pos_ronda.glb
+          test -s dist/assets/models/phase7/scooter.glb
+          test -s dist/assets/materials/ENV-001_asphalt_dry/basecolor.webp
+          diff -qr assets dist/assets
+          touch dist/.nojekyll
+      - name: Create source snapshot
+        run: git archive --format=zip --output="$RUNNER_TEMP/RONDA-source.zip" HEAD
+      - name: Upload source snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ronda-source
+          path: ${{ runner.temp }}/RONDA-source.zip
+          retention-days: 7
+          if-no-files-found: error

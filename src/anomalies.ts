@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { WorldRefs, Anchor } from './world';
 import { silhouetteTexture } from './textures';
 import { CIRCLES, Circle } from './map';
+import { KuntiMotion, KUNTI_IDS, isKunti, pivotName, type KuntiVariant } from './kuntiMotion';
 
 export type AnomalyId = 'tree' | 'fence' | 'pocong' | 'figure' | 'window' | 'chair';
 export const ANOMALY_IDS: AnomalyId[] = ['tree', 'fence', 'pocong', 'figure', 'window', 'chair'];
@@ -65,14 +66,18 @@ function oldMan(): THREE.Group {
 export class Anomalies {
   private roots = {} as Record<AnomalyId, THREE.Object3D>;
   private colliders: Partial<Record<AnomalyId, Circle>> = {};
+  private motions:Partial<Record<KuntiVariant,KuntiMotion>>={};
+  readonly kuntiReady:Promise<void>;
+  kuntiStatus:'classic'|'pending'|'ready'|'fallback'='classic';
   pocongSpawned = false;
   active: AnomalyId | null = null;
 
-  constructor(private scene: THREE.Scene, refs: WorldRefs) {
+  constructor(private scene: THREE.Scene, refs: WorldRefs, useKunti=true, reduced=false) {
     const place = (o: THREE.Object3D, a: Anchor) => { o.position.set(a.x, a.y, a.z); o.rotation.y = a.ry; scene.add(o); o.visible = false; return o; };
     this.roots.tree = place(kuntilanak(true), refs.tree);
     this.roots.fence = place(kuntilanak(false), refs.fence);
     this.roots.figure = place(kuntilanak(false), refs.figure);
+    this.kuntiReady=useKunti?this.loadKunti(reduced):Promise.resolve();
     this.colliders.figure = { x: refs.figure.x, z: refs.figure.z, r: 0.4, on: false };
     const sil = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), new THREE.MeshBasicMaterial({ map: silhouetteTexture(), transparent: true, depthWrite: false }));
     sil.position.y = -0.2;
@@ -97,9 +102,33 @@ export class Anomalies {
     }, undefined, () => {});
   }
 
+  private async loadKunti(reduced:boolean){
+    this.kuntiStatus='pending';let timeout:ReturnType<typeof setTimeout>|undefined;
+    try{
+      const gl=await Promise.race([new GLTFLoader().loadAsync('assets/models/kunti/kunti.glb'),new Promise<never>((_,reject)=>{timeout=setTimeout(()=>reject(new Error('Kunti load timeout')),4000);})]);
+      const standing=gl.scene.getObjectByName('Standing'),seated=gl.scene.getObjectByName('Seated');
+      if(!standing||!seated)throw new Error('Kunti rig missing');
+      const staged=KUNTI_IDS.map(id=>{const rig=(id==='tree'?seated:standing).clone(true);
+        for(const name of ['Body','Head','Hair','Cloth','ArmL','ArmR',...(id==='tree'?['LegL','LegR']:[])])if(!rig.getObjectByName(pivotName(id,name)))throw new Error('Kunti missing pivot '+name);
+        return {id,rig,motion:new KuntiMotion(rig,id,reduced)};
+      });
+      for(const {id,rig,motion} of staged){this.roots[id].clear();this.roots[id].add(rig);this.motions[id]=motion;}
+      this.kuntiStatus='ready';
+    }catch(e){this.kuntiStatus='fallback';console.warn('[RONDA Kunti fallback]',e);}
+    finally{if(timeout!==undefined)clearTimeout(timeout);}
+  }
+  update(dt:number){const id=this.active;if(isKunti(id)&&this.roots[id].visible)this.motions[id]?.update(dt);}
+  /** Prepare first-use Kunti resources; restore every visibility flag synchronously. */
+  warmKunti(render:()=>void){
+    if(this.kuntiStatus!=='ready')return;
+    const roots=KUNTI_IDS.map(id=>this.roots[id]),flags=roots.map(r=>r.visible),meshes:THREE.Mesh[]=[];
+    try{roots.forEach(r=>{r.visible=true;r.traverse(o=>{if(o instanceof THREE.Mesh&&o.frustumCulled){meshes.push(o);o.frustumCulled=false;}});});render();}
+    finally{roots.forEach((r,i)=>r.visible=flags[i]);meshes.forEach(o=>o.frustumCulled=true);}
+  }
   /** chair figure must sit on the chair: the chair itself is part of the world. */
   reset() {
     for (const id of ANOMALY_IDS) this.roots[id].visible = false;
+    for(const id of KUNTI_IDS)this.motions[id]?.reset();
     for (const c of Object.values(this.colliders)) c!.on = false;
     this.pocongSpawned = false;
     this.active = null;

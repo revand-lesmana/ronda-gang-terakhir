@@ -4,6 +4,7 @@ import { loadModels, MODEL_IDS } from './models';
 import { PbrController, prefetchPbr, type Quality } from './pbr';
 import { Player } from './player';
 import { Anomalies } from './anomalies';
+import { isKunti } from './kuntiMotion';
 import { Game } from './game';
 import { Audio } from './audio';
 import { Ambient } from './ambient';
@@ -113,7 +114,10 @@ scene.traverse((o) => {
   o.castShadow = !o.userData.lodDetail && (solid.includes(o.name) || ['batch_vehiclePaint','batch_vehicleRubber','batch_vehicleMetal','batch_vehicleSeat'].includes(o.name) || (classic && o.name === 'batch_leaf'));
 });
 const visibility = new StaticVisibility(scene,visibilityEnabled,casterEnabled);
-const anomalies = new Anomalies(scene, refs);
+const requestedAnomaly=params.get('anomaly');
+const benchmarkAnomaly=benchmarkMode&&isKunti(requestedAnomaly)?requestedAnomaly:null;
+const anomalies = new Anomalies(scene, refs,params.get('kunti')!=='classic',matchMedia('(prefers-reduced-motion: reduce)').matches);
+await anomalies.kuntiReady;
 const player = new Player(camera);
 const audio = new Audio();
 const game = new Game(player, anomalies);
@@ -250,6 +254,7 @@ let warmupStatus = params.get('warmup') === '0' ? 'disabled' : 'pending';
 let warmupMs = 0, warmupAssetsMs = 0, warmupShaderMs = 0, bootReadyMs = 0;
 let warmedQuality: Quality | null = null;
 let staticWarmupMs=0, staticWarmupCount=0;
+let kuntiWarmupMs=0,kuntiWarmupDone=false;
 function requestWarmup() {
   warmupRevision++;
   if (warmupRunning) return;
@@ -289,8 +294,12 @@ function requestWarmup() {
             renderer.shadowMap.autoUpdate = on && renderer.shadowMap.enabled;
             await renderer.compileAsync(scene, camera);
             if (revision !== warmupRevision) break;
+            if(!kuntiWarmupDone&&params.get('kuntiWarmup')!=='0'){
+              const kStart=performance.now();anomalies.warmKunti(()=>renderer.render(scene,camera));kuntiWarmupMs+=performance.now()-kStart;
+            }
             renderer.render(scene, camera);
           }
+          if(revision===warmupRevision)kuntiWarmupDone=true;
         } finally {
           flash.visible = wasVisible;
           renderer.shadowMap.autoUpdate = wasAutoUpdate;
@@ -321,7 +330,7 @@ function requestWarmup() {
 let benchmarkRunning=false, benchmarkFinished=false;
 if(benchmarkMode) {
   $('intro').querySelector('h2')!.textContent='Benchmark rendering · 30 detik · seed 42';
-  $('intro').querySelector('.quote')!.textContent='Jalur kamera otomatis. Anomali dan simulasi gameplay tidak berjalan. Jangan pindah tab atau ubah ukuran jendela.';
+  $('intro').querySelector('.quote')!.textContent=benchmarkAnomaly?'Benchmark Kunti '+benchmarkAnomaly+'; simulasi gameplay tidak berjalan. Jangan pindah tab atau ubah ukuran jendela.':'Jalur kamera otomatis. Anomali dan simulasi gameplay tidak berjalan. Jangan pindah tab atau ubah ukuran jendela.';
   startButton.textContent='Mulai Benchmark';
   $('benchmarkLink').classList.add('hidden');
 }
@@ -329,15 +338,17 @@ $('startBtn').onclick = () => {
   if(benchmarkMode){
     if(warmupRunning || benchmarkRunning || benchmarkFinished)return;
     benchmarkRunning=true;$('intro').classList.add('hidden');
+    if(benchmarkAnomaly)anomalies.activate(benchmarkAnomaly);
+    let benchLast:number|null=null;
     void runBenchmark({
       renderer,scene,camera,flash,quality,ratio:fixedRatio,
-      config:{ version:'0.9.2',optimized,hotfix,refined,cells,shadowMs,visibilityEnabled,casterEnabled,textureFormat:import.meta.env.VITE_LOSSLESS_TEXTURES==='1' && params.get('textures')!=='png'?'lossless-webp-with-png-fallback':'png',prewarmEnabled,staticWarmupCount,staticWarmupMs,resources:resourceProfile(),seed:42,weather,spatial,upgrade,living:livingEnabled,pacing,adaptive:false,shadow:renderer.shadowMap.enabled,models:modelStatus,pbr:pbr.status,warmupStatus,warmupMs,warmupAssetsMs,warmupShaderMs,bootReadyMs },
-      prepare(now:number){sky?.follow(camera.position);detailLOD.update(camera.position,quality,now);contacts?.updateCat(ambient.catPos,0);renderer.shadowMap.autoUpdate=false;
+      config:{ version:'0.9.2-kunti-p1',benchmarkAnomaly,kuntiStatus:anomalies.kuntiStatus,kuntiWarmupMs,optimized,hotfix,refined,cells,shadowMs,visibilityEnabled,casterEnabled,textureFormat:import.meta.env.VITE_LOSSLESS_TEXTURES==='1' && params.get('textures')!=='png'?'lossless-webp-with-png-fallback':'png',prewarmEnabled,staticWarmupCount,staticWarmupMs,resources:resourceProfile(),seed:42,weather,spatial,upgrade,living:livingEnabled,pacing,adaptive:false,shadow:renderer.shadowMap.enabled,models:modelStatus,pbr:pbr.status,warmupStatus,warmupMs,warmupAssetsMs,warmupShaderMs,bootReadyMs },
+      prepare(now:number){if(benchmarkAnomaly){anomalies.update(benchLast===null?0:(now-benchLast)/1000);benchLast=now;}sky?.follow(camera.position);detailLOD.update(camera.position,quality,now);contacts?.updateCat(ambient.catPos,0);renderer.shadowMap.autoUpdate=false;
         const refresh=flash.visible&&renderer.shadowMap.enabled&&shadowBudget.allow(now);
         if(refresh)renderer.shadowMap.needsUpdate=true;
         return {shadowRefresh:refresh,lod:detailLOD.visible};},
       render(){return visibility.render(renderer,scene,camera,flash);},
-    }).finally(()=>{benchmarkRunning=false;benchmarkFinished=true;});
+    }).finally(()=>{anomalies.reset();benchmarkRunning=false;benchmarkFinished=true;});
     return;
   }
   audio.start(); started = true; paused = false; $('intro').classList.add('hidden'); lock(); hint('Senter menyala. Tekan F untuk mematikan atau menyalakannya.', 5);
@@ -391,6 +402,7 @@ addEventListener('resize', () => { if (innerWidth < 2 || innerHeight < 2) return
 function stepSim(dt: number) {
   player.update(dt);
   game.update(dt);
+  anomalies.update(dt);
   updateSpook(dt);
   const tvDx=refs.tvPos.x-player.pos.x,tvDz=refs.tvPos.z-player.pos.z;
   const tvDist=Math.hypot(tvDx,tvDz);

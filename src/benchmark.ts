@@ -41,7 +41,7 @@ export function runBenchmark(c:Context):Promise<void>{
         'CPU render submission: '+line(segments.reduce((s,x)=>s+x.cpuTotal,0)/Math.max(1,samples.length))+' ms/frame\n'+
         'GPU samples: '+samples.filter(s=>s.gpuMs!==undefined).length+' | shadow '+(c.config.shadow?'ON':'OFF')+'\n'+
         'Seed 42 | render-only | flashlight ON';
-      save.disabled=false;save.onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='RONDA-v0.9.2-'+(c.config.shadow?'shadow-on':'shadow-off')+'-'+(c.config.prewarmEnabled?'prewarm':'no-prewarm')+'-batch'+c.config.cells+(c.config.visibilityEnabled?'-visibility':'')+(c.config.casterEnabled?'-caster':'')+(trace.enabled?'-diagnostics':'')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+      save.disabled=false;save.onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='RONDA-v0.9.2-kunti-p1-'+(c.config.benchmarkAnomaly?'anomaly-'+String(c.config.benchmarkAnomaly)+'-':'')+(c.config.shadow?'shadow-on':'shadow-off')+'-'+(c.config.prewarmEnabled?'prewarm':'no-prewarm')+'-batch'+c.config.cells+(c.config.visibilityEnabled?'-visibility':'')+(c.config.casterEnabled?'-caster':'')+(trace.enabled?'-diagnostics':'')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
       resolve();
     }
     function tick(rafNow:number){

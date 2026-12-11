@@ -249,15 +249,16 @@ if(benchmarkMode||debugMode) anomalies.reset(); else game.prepareRound();
 
 const lock = () => { renderer.domElement.requestPointerLock()?.catch?.(() => {}); };
 let debugSpeed=1;
+let debugPocongSpot:ReturnType<typeof inspectionPocong>=null;
 let debugPanel:ReturnType<typeof createInspectionPanel>|null=null;
 function debugFlash(){flash.visible=!flash.visible;shadowRefresh.invalidate();shadowBudget.invalidate();if(flash.visible&&renderer.shadowMap.enabled)renderer.shadowMap.needsUpdate=true;}
 function selectInspection(id:ReturnType<typeof inspectionSelection>){
-  anomalies.activate(id);
-  if(id==='pocong'){const q=inspectionPocong();if(q)anomalies.spawnPocong(q.x,q.z,q.faceX,q.faceZ);else hint('Lokasi Pocong tidak tersedia.');}
+  anomalies.activate(id);debugPocongSpot=null;
+  if(id==='pocong'){const q=debugPocongSpot=inspectionPocong();if(q)anomalies.spawnPocong(q.x,q.z,q.faceX,q.faceZ);else hint('Lokasi Pocong tidak tersedia.');}
 }
 function teleportInspection(){
   const id=anomalies.active;if(!id){player.reset(START.x,START.z,START.yaw);player.update(0);return;}
-  const q=id==='pocong'?inspectionPocong():refs[id];if(!q){hint('Lokasi tidak tersedia.');return;}
+  const q=id==='pocong'?debugPocongSpot:refs[id];if(!q){hint('Lokasi tidak tersedia.');return;}
   const spot=inspectionView(q,id);if(!spot){hint('Tidak menemukan posisi inspeksi yang aman.');return;}
   player.reset(spot.x,spot.z,spot.yaw);player.bobT=0;player.pitch=spot.pitch;player.update(0);shadowRefresh.invalidate();shadowBudget.invalidate();
 }

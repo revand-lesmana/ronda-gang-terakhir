@@ -1,4 +1,4 @@
-import {pointAt,projectRoute,walkable,ROUTE_LEN,EYE} from './map';
+import {pointAt,projectRoute,walkable,ROUTE_LEN,EYE} from './map.ts';
 import type {AnomalyId} from './anomalies';
 const IDS:readonly AnomalyId[]=['figure','tree','fence','pocong','window','chair'];
 export function inspectionEnabled(params:URLSearchParams){return params.get('debug')==='1'&&params.get('benchmark')!=='1';}

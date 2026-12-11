@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/kunti-living-anomaly-phase1
+      - feature/anomaly-inspection-panel
 permissions:
   contents: read
 jobs:

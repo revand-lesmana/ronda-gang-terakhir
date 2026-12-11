@@ -17,7 +17,11 @@ export class KuntiMotion {
  private t=0;
  private parts:Partial<Record<typeof PARTS[number],THREE.Object3D>>={};
  private original=new Map<THREE.Object3D,{position:THREE.Vector3;rotation:THREE.Euler}>();
- constructor(private rig:THREE.Object3D,private variant:KuntiVariant,private reduced=false){
+ private rig:THREE.Object3D;
+ private variant:KuntiVariant;
+ private reduced:boolean;
+ constructor(rig:THREE.Object3D,variant:KuntiVariant,reduced=false){
+  this.rig=rig;this.variant=variant;this.reduced=reduced;
   for(const name of PARTS){const p=rig.getObjectByName(pivotName(variant,name));if(p){this.parts[name]=p;this.original.set(p,{position:p.position.clone(),rotation:p.rotation.clone()});}}
   this.original.set(rig,{position:rig.position.clone(),rotation:rig.rotation.clone()});
  }

@@ -68,11 +68,14 @@ export class Anomalies {
   private colliders: Partial<Record<AnomalyId, Circle>> = {};
   private motions:Partial<Record<KuntiVariant,KuntiMotion>>={};
   readonly kuntiReady:Promise<void>;
+  private classicParts:Partial<Record<KuntiVariant,THREE.Object3D[]>>={};
+  private newParts:Partial<Record<KuntiVariant,THREE.Object3D>>={};
+  inspectionClassic=false;
   kuntiStatus:'classic'|'pending'|'ready'|'fallback'='classic';
   pocongSpawned = false;
   active: AnomalyId | null = null;
 
-  constructor(private scene: THREE.Scene, refs: WorldRefs, useKunti=true, reduced=false) {
+  constructor(private scene: THREE.Scene, refs: WorldRefs, useKunti=true, reduced=false, private inspection=false) {
     const place = (o: THREE.Object3D, a: Anchor) => { o.position.set(a.x, a.y, a.z); o.rotation.y = a.ry; scene.add(o); o.visible = false; return o; };
     this.roots.tree = place(kuntilanak(true), refs.tree);
     this.roots.fence = place(kuntilanak(false), refs.fence);
@@ -112,12 +115,18 @@ export class Anomalies {
         for(const name of ['Body','Head','Hair','Cloth','ArmL','ArmR',...(id==='tree'?['LegL','LegR']:[])])if(!rig.getObjectByName(pivotName(id,name)))throw new Error('Kunti missing pivot '+name);
         return {id,rig,motion:new KuntiMotion(rig,id,reduced)};
       });
-      for(const {id,rig,motion} of staged){this.roots[id].clear();this.roots[id].add(rig);this.motions[id]=motion;}
+      for(const {id,rig,motion} of staged){if(this.inspection){this.classicParts[id]=[...this.roots[id].children];this.newParts[id]=rig;}this.roots[id].clear();this.roots[id].add(rig);this.motions[id]=motion;}
       this.kuntiStatus='ready';
     }catch(e){this.kuntiStatus='fallback';console.warn('[RONDA Kunti fallback]',e);}
     finally{if(timeout!==undefined)clearTimeout(timeout);}
   }
-  update(dt:number){const id=this.active;if(isKunti(id)&&this.roots[id].visible)this.motions[id]?.update(dt);}
+  update(dt:number){const id=this.active;if(isKunti(id)&&this.roots[id].visible&&!this.inspectionClassic)this.motions[id]?.update(dt);}
+  resetInspectionMotion(){if(this.inspection&&isKunti(this.active))this.motions[this.active]?.reset();}
+  setInspectionClassic(classic:boolean){
+    if(!this.inspection||this.kuntiStatus!=='ready'||this.inspectionClassic===classic)return;
+    for(const id of KUNTI_IDS){this.motions[id]?.reset();this.roots[id].clear();if(classic)this.roots[id].add(...this.classicParts[id]!);else this.roots[id].add(this.newParts[id]!);}
+    this.inspectionClassic=classic;
+  }
   /** Prepare first-use Kunti resources; restore every visibility flag synchronously. */
   warmKunti(render:()=>void){
     if(this.kuntiStatus!=='ready')return;

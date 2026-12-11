@@ -5,6 +5,7 @@ import { PbrController, prefetchPbr, type Quality } from './pbr';
 import { Player } from './player';
 import { Anomalies } from './anomalies';
 import { isKunti } from './kuntiMotion';
+import { createInspectionPanel, inspectionEnabled, inspectionSelection, inspectionView, inspectionPocong } from './inspection';
 import { Game } from './game';
 import { Audio } from './audio';
 import { Ambient } from './ambient';
@@ -30,6 +31,7 @@ const livingEnabled = upgrade && params.get('living') !== '0';
 const pacing = !classic && params.get('pacing') !== '0';
 const optimized = !classic && params.get('opt') !== '0';
 const benchmarkMode = params.get('benchmark') === '1';
+const debugMode = inspectionEnabled(params);
 const adaptiveEnabled = !benchmarkMode && !classic && params.get('adaptive') !== '0';
 const fixedRatio = benchmarkRatio(params.get('dpr'));
 const bootStart=performance.now();
@@ -116,7 +118,7 @@ scene.traverse((o) => {
 const visibility = new StaticVisibility(scene,visibilityEnabled,casterEnabled);
 const requestedAnomaly=params.get('anomaly');
 const benchmarkAnomaly=benchmarkMode&&isKunti(requestedAnomaly)?requestedAnomaly:null;
-const anomalies = new Anomalies(scene, refs,params.get('kunti')!=='classic',matchMedia('(prefers-reduced-motion: reduce)').matches);
+const anomalies = new Anomalies(scene, refs,debugMode||params.get('kunti')!=='classic',matchMedia('(prefers-reduced-motion: reduce)').matches,debugMode);
 await anomalies.kuntiReady;
 const player = new Player(camera);
 const audio = new Audio();
@@ -243,9 +245,27 @@ function updateSpook(dt: number) {
 
 const START = { x: 2, z: 0, yaw: -Math.PI / 2 };
 player.reset(START.x, START.z, START.yaw);
-if(benchmarkMode) anomalies.reset(); else game.prepareRound();
+if(benchmarkMode||debugMode) anomalies.reset(); else game.prepareRound();
 
 const lock = () => { renderer.domElement.requestPointerLock()?.catch?.(() => {}); };
+let debugSpeed=1;
+let debugPanel:ReturnType<typeof createInspectionPanel>|null=null;
+function debugFlash(){flash.visible=!flash.visible;shadowRefresh.invalidate();shadowBudget.invalidate();if(flash.visible&&renderer.shadowMap.enabled)renderer.shadowMap.needsUpdate=true;}
+function selectInspection(id:ReturnType<typeof inspectionSelection>){
+  anomalies.activate(id);
+  if(id==='pocong'){const q=inspectionPocong();if(q)anomalies.spawnPocong(q.x,q.z,q.faceX,q.faceZ);else hint('Lokasi Pocong tidak tersedia.');}
+}
+function teleportInspection(){
+  const id=anomalies.active;if(!id){player.reset(START.x,START.z,START.yaw);player.update(0);return;}
+  const q=id==='pocong'?inspectionPocong():refs[id];if(!q){hint('Lokasi tidak tersedia.');return;}
+  const spot=inspectionView(q,id);if(!spot){hint('Tidak menemukan posisi inspeksi yang aman.');return;}
+  player.reset(spot.x,spot.z,spot.yaw);player.bobT=0;player.pitch=spot.pitch;player.update(0);shadowRefresh.invalidate();shadowBudget.invalidate();
+}
+if(debugMode){
+  $('intro').querySelector('h2')!.textContent='Anomaly Inspection Mode · Debug';
+  $('intro').querySelector('.quote')!.textContent='Pilih anomali, teleport, dan amati tanpa batas waktu. Progress ronde dinonaktifkan.';
+  startButton.textContent='Mulai inspeksi';$('benchmarkLink').classList.add('hidden');
+}
 // Precompile the actual ON/OFF lighting variants after PBR material swaps.
 const resumeButton = $('resumeBtn') as HTMLButtonElement;
 const startLabel = startButton.textContent;
@@ -351,17 +371,27 @@ $('startBtn').onclick = () => {
     }).finally(()=>{anomalies.reset();benchmarkRunning=false;benchmarkFinished=true;});
     return;
   }
-  audio.start(); started = true; paused = false; $('intro').classList.add('hidden'); lock(); hint('Senter menyala. Tekan F untuk mematikan atau menyalakannya.', 5);
+  audio.start(); started = true; paused = false; $('intro').classList.add('hidden');
+  if(debugMode){
+    if(params.get('kunti')==='classic')anomalies.setInspectionClassic(true);
+    const selection=inspectionSelection(params.get('anomaly')??'figure');selectInspection(selection);teleportInspection();
+    debugPanel=createInspectionPanel({initial:selection,classic:anomalies.inspectionClassic,available:anomalies.kuntiStatus==='ready',status:anomalies.kuntiStatus,select:selectInspection,teleport:teleportInspection,reset:()=>anomalies.resetInspectionMotion(),speed:v=>{debugSpeed=v;},model:v=>anomalies.setInspectionClassic(v),flash:debugFlash,lock,locked:()=>document.pointerLockElement===renderer.domElement});
+    hint('Klik Kontrol kamera untuk WASD / mouse. ESC untuk panel.',5);return;
+  }
+  lock(); hint('Senter menyala. Tekan F untuk mematikan atau menyalakannya.', 5);
 };
 $('resumeBtn').onclick = () => { audio.start(); paused = false; $('pause').classList.add('hidden'); lock(); };
 $('restartBtn').onclick = () => restart();
 renderer.domElement.addEventListener('click', () => { if (started && !paused && !document.pointerLockElement) lock(); });
 document.addEventListener('pointerlockchange', () => {
+  if(debugMode){player.keys.clear();debugPanel?.refreshLock();return;}
   if (!document.pointerLockElement && started && !paused && !($('end').classList.contains('hidden') === false)) {
     paused = true; $('pause').classList.remove('hidden');
   }
 });
 addEventListener('keydown', (e) => {
+  if(debugMode&&started&&e.code==='KeyH'&&!e.repeat){debugPanel?.toggle();return;}
+  if(debugMode&&document.pointerLockElement!==renderer.domElement)return;
   if (!benchmarkMode && e.code === 'KeyF' && !e.repeat && started && !paused) {
     flash.visible = !flash.visible;
     shadowRefresh.invalidate(); shadowBudget.invalidate();
@@ -400,9 +430,9 @@ function applyDawn(k: number) {
 addEventListener('resize', () => { if (innerWidth < 2 || innerHeight < 2) return; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); scale.reset(renderBounds(quality, devicePixelRatio, classic)); resizeRender(); });
 
 function stepSim(dt: number) {
-  player.update(dt);
-  game.update(dt);
-  anomalies.update(dt);
+  if(debugMode&&document.pointerLockElement!==renderer.domElement){player.keys.clear();player.update(0);}else player.update(dt);
+  if(!debugMode)game.update(dt);
+  anomalies.update(debugMode?dt*debugSpeed:dt);
   updateSpook(dt);
   const tvDx=refs.tvPos.x-player.pos.x,tvDz=refs.tvPos.z-player.pos.z;
   const tvDist=Math.hypot(tvDx,tvDz);
@@ -430,7 +460,7 @@ function stepSim(dt: number) {
 
 let last = performance.now(), lastRender = -Infinity;
 const perfEl = $('perf');
-const showPerf = new URLSearchParams(location.search).has('perf');
+const showPerf = debugMode || new URLSearchParams(location.search).has('perf');
 perfEl.hidden = !showPerf;
 let rendered = 0, perfStart = last;
 let activeFrames = 0, activeSince = last;
@@ -498,6 +528,7 @@ function frame(now: number) {
     const fps = Math.round(rendered * 1000 / (now - perfStart));
     const info = renderer.info.render;
     perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : livingEnabled ? (optimized ? (hotfix?(refined?'v0.9.2 refinement':'v0.9.1 comparison'):'v0.9 optimized') : 'v0.8 comparison') : upgrade ? 'v0.7.1 polish' : weather ? 'v0.6 weathered' : 'v0.5 cinematic'} | ${ratioForRender().toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}${upgrade ? ` | detail LOD ${detailLOD.visible}/${detailLOD.total}` : ''}`;
+    if(debugMode)perfEl.textContent += `\nINSPECTION | ${anomalies.active??'none'} | Kunti ${anomalies.inspectionClassic?'classic':anomalies.kuntiStatus} | ${debugSpeed.toFixed(2)}x`;
     if (living) perfEl.textContent += `\nliving ${living.stats()} | shadow ${pacing?'paced':'full'}`;
     perfEl.textContent += `\n${frameStats()}\nF #${toggleCount}: ${toggleCount ? toggleFrameMs.toFixed(1) + ' ms peak' : '--'} | warmup ${warmupStatus} ${Math.round(warmupMs)} ms (${Math.round(warmupAssetsMs)} assets / ${Math.round(warmupShaderMs)} shaders) | static ${Math.round(staticWarmupMs)} ms`;
     perfStart = now; rendered = 0;

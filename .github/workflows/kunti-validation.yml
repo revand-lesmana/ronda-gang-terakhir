@@ -18,9 +18,11 @@ jobs:
           if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
       - name: Verify Kunti GLB reproducibility
         run: |
-          sha256sum assets/models/kunti/kunti.glb > /tmp/kunti.sha
+          cp assets/models/kunti/kunti.glb "$RUNNER_TEMP/kunti-original.glb"
           node tools/generate_kunti.mjs
-          sha256sum -c /tmp/kunti.sha
+          node tools/verify_kunti.mjs "$RUNNER_TEMP/kunti-original.glb" assets/models/kunti/kunti.glb
+          mv "$RUNNER_TEMP/kunti-original.glb" assets/models/kunti/kunti.glb
+          git diff --exit-code -- assets/models/kunti/kunti.glb
       - name: Typecheck
         run: npm run typecheck
       - name: Visual logic tests

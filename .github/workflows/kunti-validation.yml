@@ -42,6 +42,69 @@ jobs:
           test -s dist/assets/materials/ENV-001_asphalt_dry/basecolor.webp
           diff -qr assets dist/assets
           touch dist/.nojekyll
+      - name: Prepare isolated playtest distribution
+        run: |
+          test -s dist/assets/models/kunti/kunti.glb
+          cmp assets/models/kunti/kunti.glb dist/assets/models/kunti/kunti.glb
+          cat > dist/playtest.html <<'HTML'
+          <!doctype html>
+          <html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>RONDA - Kunti Phase 1 Playtest</title>
+          <style>body{margin:0;background:#141917;color:#e5e8df;font:16px system-ui,sans-serif}main{max-width:660px;margin:8vh auto;padding:24px}h1{letter-spacing:.12em}a{display:block;color:#e5e8df;border:1px solid #59695e;padding:14px;margin:10px 0;border-radius:8px;text-decoration:none}a:hover{background:#2b3931}small,p{color:#bac5bb}h2{margin-top:30px;font-size:18px}</style>
+          <main><small>ISOLATED PLAYTEST / PHASE 1</small><h1>RONDA</h1><h2>Gang Terakhir — The Living Anomaly</h2>
+          <p>Mode benchmark memutar rute kamera otomatis selama 30 detik. Uji visual karakter dan animasi; jangan pindah tab.</p>
+          <a href="./?benchmark=1&amp;quality=high&amp;dpr=0.85&amp;anomaly=figure">A — Kunti Figure (model baru)</a>
+          <a href="./?benchmark=1&amp;quality=high&amp;dpr=0.85&amp;anomaly=tree">B — Kunti Tree (model baru)</a>
+          <a href="./?benchmark=1&amp;quality=high&amp;dpr=0.85&amp;anomaly=fence">C — Kunti Fence (model baru)</a>
+          <a href="./?benchmark=1&amp;quality=high&amp;dpr=0.85&amp;anomaly=figure&amp;kunti=classic">Control — Kunti Figure Classic</a>
+          <a href="./?perf=1&amp;worldSeed=42">Normal gameplay</a>
+          <p>Build terpisah dari production. Visual acceptance dan performa pada perangkat pengguna belum diverifikasi.</p><small><a href="./playtest-build.json">Build manifest</a></small></main></html>
+          HTML
+          python - <<'PY'
+          import hashlib,json,os,pathlib
+          p=pathlib.Path('dist/assets/models/kunti/kunti.glb')
+          pathlib.Path('dist/playtest-build.json').write_text(json.dumps({'branch':os.environ['GITHUB_REF_NAME'],'commit':os.environ['GITHUB_SHA'],'asset_sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'asset_bytes':p.stat().st_size,'purpose':'Kunti Phase 1 isolated playtest'},indent=2))
+          PY
+          python - <<'PY'
+          import functools,threading,http.server,urllib.request,pathlib,zipfile,re,os
+          root=pathlib.Path('dist')
+          class Quiet(http.server.SimpleHTTPRequestHandler):
+              def log_message(self,*args): pass
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Quiet,directory=str(root)))
+          thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
+          try:
+              origin='http://127.0.0.1:'+str(server.server_port)
+              paths=['/','/playtest.html','/playtest-build.json','/assets/models/kunti/kunti.glb','/assets/decals/DEC-001_cracks.webp']
+              for path in paths:
+                  with urllib.request.urlopen(origin+path,timeout=10) as res:
+                      data=res.read(); assert res.status==200 and data, path
+                      print('HTTP 200',path,len(data))
+              html=(root/'index.html').read_text()
+              entries=re.findall(r'src="(\./_app/[^"]+\.js)"',html)
+              assert entries,'Missing Vite module entry'
+              for entry in entries:
+                  with urllib.request.urlopen(origin+'/'+entry[2:],timeout=10) as res:
+                      assert res.status==200 and 'javascript' in res.headers.get('Content-Type','').lower()
+                      assert res.read()
+                      print('HTTP 200',entry)
+          finally:
+              server.shutdown();server.server_close()
+          dest=pathlib.Path(os.environ['RUNNER_TEMP'])/'RONDA-Kunti-Playtest.zip'
+          with zipfile.ZipFile(dest,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+              for f in sorted(root.rglob('*')):
+                  if f.is_file(): z.write(f,f.relative_to(root).as_posix())
+          with zipfile.ZipFile(dest) as z:
+              assert z.testzip() is None
+              assert 'index.html' in z.namelist() and 'playtest.html' in z.namelist()
+              print('Static distribution verified:',len(z.namelist()),'files',dest.stat().st_size,'bytes')
+          PY
+      - name: Upload standalone playtest build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ronda-kunti-playtest
+          path: ${{ runner.temp }}/RONDA-Kunti-Playtest.zip
+          retention-days: 7
+          if-no-files-found: error
       - name: Create source snapshot
         run: git archive --format=zip --output="$RUNNER_TEMP/RONDA-source.zip" HEAD
       - name: Upload source snapshot

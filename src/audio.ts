@@ -191,6 +191,17 @@ export class Audio {
       g.connect(pan); src.start(t, Math.random()); src.stop(t + len + 0.05);
     }
   }
+  /** Short cloth shuffle with a muffled thump, listener-relative HRTF. */
+  pocongCue(right:number,forward:number,distance:number){
+    if(!this.started||this.isMorning)return;
+    const C=this.ctx,t=C.currentTime;const src=C.createBufferSource();src.buffer=this.noise;src.playbackRate.value=.67;
+    const lp=C.createBiquadFilter();lp.type='lowpass';lp.frequency.value=1150;
+    const g=C.createGain();this.env(g,t,.15*Math.max(.22,1-distance/28),.045,.36);
+    const p=C.createPanner();p.panningModel='HRTF';p.distanceModel='inverse';p.rolloffFactor=0;
+    p.positionX.value=right;p.positionY.value=-.6;p.positionZ.value=-forward;
+    src.connect(lp);lp.connect(g);g.connect(p);p.connect(this.amb);src.start(t,.2);src.stop(t+.43);
+    src.onended=()=>{src.disconnect();lp.disconnect();g.disconnect();p.disconnect();};
+  }
   setBuzz(v: number) { if (this.started) this.buzzG.gain.value = this.isMorning ? 0 : v * 0.012; }
 
   click() {

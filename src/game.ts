@@ -1,4 +1,5 @@
-import { ROUTE_LEN, projectRoute, pointAt, regionOf, Region } from './map';
+import { ROUTE_LEN, projectRoute, regionOf, Region } from './map';
+import { PocongFollower, FOLLOW_START_CP, pocongVerdict } from './pocongFollower';
 import { Anomalies, AnomalyId, ANOMALY_IDS } from './anomalies';
 import { Player } from './player';
 
@@ -17,9 +18,10 @@ export class Game {
   lastExit: 'A' | 'B' | null = null;
   region: Region = 'plaza';
   lastS = 0;
-  lookBack = 0;
+  readonly follower = new PocongFollower();
+  onPocongCue: (x:number,z:number)=>void = () => {};
   lastAnomaly: AnomalyId | null = null;
-  decisions: { dir: string; correct: boolean; anomaly: AnomalyId | null }[] = [];
+  decisions: { dir: string; correct: boolean | null; anomaly: AnomalyId | null }[] = [];
   onBoard: (n: number) => void = () => {};
   onEnding: () => void = () => {};
   onHint: (t: string) => void = () => {};
@@ -37,7 +39,7 @@ export class Game {
     }
     this.anomaly = id;
     this.anomalies.activate(id);
-    this.nextCp = 0; this.lookBack = 0;
+    this.nextCp = 0; this.follower.reset();
     this.leftViaA = this.region === 'route' && this.lastExit === 'A' && this.lastS < CP_S[0];
     this.state = 'post';
   }
@@ -49,16 +51,18 @@ export class Game {
   }
 
   private decide(dir: 'forward' | 'back') {
-    const correct = (this.anomaly === null) === (dir === 'forward');
+    const verdict = this.anomaly==='pocong'?pocongVerdict(dir,this.anomalies.pocongSpawned,this.follower.opportunity):((this.anomaly === null)===(dir==='forward')?'correct':'wrong');
+    const correct=verdict==='retry'?null:verdict==='correct';
     this.decisions.push({ dir, correct, anomaly: this.anomaly });
     const levelId = 'patrol-' + (this.progress + 1);
     if (correct) { this.progress++; tesana?.gameplay.levelComplete({ levelId }); }
-    else {
+    else if(correct===false) {
       this.progress = 0; tesana?.gameplay.death({ levelId, x: this.player.pos.x, y: this.player.pos.z });
       this.onWrong(); // same eerie beat for a false alarm and a missed ghost: never says which
     }
+    if(correct===null)this.onHint('Ronda belum dapat dinilai. Ulangi tanpa kehilangan progres.');
     this.onBoard(this.progress);
-    this.anomalies.reset();
+    this.anomalies.reset();this.follower.reset();
     this.anomaly = null;
     this.state = 'locked'; this.lockT = 1.2;
   }
@@ -104,21 +108,19 @@ export class Game {
       }
       this.lastS = pr.s;
     }
-    // ANO-003: pocong appears behind the player when they look back after the midpoint
-    if (this.state === 'patrol' && this.anomaly === 'pocong' && !this.anomalies.pocongSpawned && this.nextCp >= 6 && reg === 'route') {
-      const f = this.player.forward2();
-      const dot = f.x * pr.tx + f.y * pr.tz;
-      this.lookBack = dot < -0.707 ? this.lookBack + dt : 0;
-      if (this.lookBack >= 0.4) {
-        let spot = pointAt(pr.s - 9);
-        for (let d = 7; d <= 16; d += 0.5) {
-          const q = pointAt(pr.s - d);
-          const vx = q.x - p.x, vz = q.z - p.z, vl = Math.hypot(vx, vz);
-          if (vl > 6.5 && (vx * f.x + vz * f.y) / vl > 0.93) { spot = q; break; }
-        }
-        const side = 0.9;
-        this.anomalies.spawnPocong(spot.x - spot.tz * side, spot.z + spot.tx * side, p.x, p.z);
-      }
-    }
+    if(this.state==='patrol'&&this.anomaly==='pocong'&&this.nextCp>=FOLLOW_START_CP&&reg==='route')this.updatePocong(dt);
+  }
+
+  /** Shared by actual gameplay and the dedicated inspection scenario. */
+  updatePocong(dt:number){
+    if(this.anomalies.active!=='pocong')return;
+    const p=this.player.pos;
+    if(regionOf(p.x,p.z)!=='route')return;
+    const pr=projectRoute(p.x,p.z),f=this.player.forward2();
+    const r=this.follower.update(dt,{x:p.x,z:p.z,s:pr.s,fx:f.x,fz:f.y,pitch:this.player.pitch},(x,z)=>this.anomalies.canPlacePocong(x,z));
+    const q=this.follower.position;if(!q)return;
+    if(r.spawn)this.anomalies.spawnPocong(q.x,q.z,p.x,p.z);
+    else if(r.moved)this.anomalies.movePocong(q.x,q.z,p.x,p.z);
+    if(r.cue)this.onPocongCue(q.x,q.z);
   }
 }

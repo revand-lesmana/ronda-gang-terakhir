@@ -9,7 +9,7 @@ import { createInspectionPanel, inspectionEnabled, inspectionSelection, inspecti
 import { Game } from './game';
 import { Audio } from './audio';
 import { Ambient } from './ambient';
-import { pointAt, ROUTE_LEN, projectRoute, CIRCLES } from './map';
+import { pointAt, ROUTE_LEN, projectRoute, CIRCLES, walkable } from './map';
 import { createContactShadows, configureLampGlow, AdaptiveResolution, renderBounds } from './cinematic';
 import { createWeatherSky } from './weathering';
 import { DetailLOD } from './architecture';
@@ -209,6 +209,7 @@ for (const c of controlPairs) {
 applyControls(sensitivity, invertY);
 ambient.onMeow = (pan, vol) => audio.meow(pan, vol);
 game.onBoard = (n) => refs.boardDraw(n);
+game.onPocongCue=(x,z)=>{const dx=x-player.pos.x,dz=z-player.pos.z;const f=player.forward2();audio.pocongCue(dx*Math.cos(player.yaw)-dz*Math.sin(player.yaw),dx*f.x+dz*f.y,Math.hypot(dx,dz));};
 
 let paused = true, started = false, ending = false, dawn = 0;
 const hintEl = $('hint');
@@ -249,14 +250,26 @@ if(benchmarkMode||debugMode) anomalies.reset(); else game.prepareRound();
 
 const lock = () => { renderer.domElement.requestPointerLock()?.catch?.(() => {}); };
 let debugSpeed=1;
+let debugFollower=false;
 let debugPocongSpot:ReturnType<typeof inspectionPocong>=null;
 let debugPanel:ReturnType<typeof createInspectionPanel>|null=null;
 function debugFlash(){flash.visible=!flash.visible;shadowRefresh.invalidate();shadowBudget.invalidate();if(flash.visible&&renderer.shadowMap.enabled)renderer.shadowMap.needsUpdate=true;}
 function selectInspection(id:ReturnType<typeof inspectionSelection>){
-  anomalies.activate(id);debugPocongSpot=null;
+  debugFollower=false;game.follower.reset();anomalies.activate(id);debugPocongSpot=null;
   if(id==='pocong'){const q=debugPocongSpot=inspectionPocong();if(q)anomalies.spawnPocong(q.x,q.z,q.faceX,q.faceZ);else hint('Lokasi Pocong tidak tersedia.');}
 }
+function startFollowerInspection(){
+  selectInspection(null);
+  // Spawn the player just beyond CP6, with a forward-facing view and safe footing.
+  const cp6=10+5*(ROUTE_LEN-20)/9;
+  for(let s=cp6+2;s<=cp6+12;s+=.5){const q=pointAt(s);if(!walkable(q.x,q.z))continue;
+    player.reset(q.x,q.z,Math.atan2(-q.tx,-q.tz));player.bobT=0;player.update(0);
+    anomalies.activate('pocong');debugFollower=true;game.follower.reset();shadowRefresh.invalidate();shadowBudget.invalidate();hint('Pocong mengikuti dari belakang. Berjalan, lalu lihat ke belakang.',5);return;
+  }
+  hint('Tidak menemukan posisi test penguntit yang aman.');
+}
 function teleportInspection(){
+  if(debugFollower){startFollowerInspection();return;}
   const id=anomalies.active;if(!id){player.reset(START.x,START.z,START.yaw);player.update(0);return;}
   const q=id==='pocong'?debugPocongSpot:refs[id];if(!q){hint('Lokasi tidak tersedia.');return;}
   const spot=inspectionView(q,id);if(!spot){hint('Tidak menemukan posisi inspeksi yang aman.');return;}
@@ -376,8 +389,8 @@ $('startBtn').onclick = () => {
   if(debugMode){
     if(params.get('kunti')==='classic')anomalies.setInspectionClassic(true);
     const selection=inspectionSelection(params.get('anomaly')??'figure');selectInspection(selection);teleportInspection();
-    debugPanel=createInspectionPanel({initial:selection,classic:anomalies.inspectionClassic,available:anomalies.kuntiStatus==='ready',status:anomalies.kuntiStatus,select:selectInspection,teleport:teleportInspection,reset:()=>anomalies.resetInspectionMotion(),speed:v=>{debugSpeed=v;},model:v=>anomalies.setInspectionClassic(v),flash:debugFlash,lock,locked:()=>document.pointerLockElement===renderer.domElement});
-    hint('Klik Kontrol kamera untuk WASD / mouse. ESC untuk panel.',5);return;
+    debugPanel=createInspectionPanel({initial:selection,classic:anomalies.inspectionClassic,available:anomalies.kuntiStatus==='ready',status:anomalies.kuntiStatus,select:selectInspection,teleport:teleportInspection,reset:()=>debugFollower?startFollowerInspection():anomalies.resetInspectionMotion(),follow:startFollowerInspection,speed:v=>{debugSpeed=v;},model:v=>anomalies.setInspectionClassic(v),flash:debugFlash,lock,locked:()=>document.pointerLockElement===renderer.domElement});
+    if(params.get('follow')==='1'){debugPanel.startFollow();}else hint('Klik Kontrol kamera untuk WASD / mouse. ESC untuk panel.',5);return;
   }
   lock(); hint('Senter menyala. Tekan F untuk mematikan atau menyalakannya.', 5);
 };
@@ -433,6 +446,7 @@ addEventListener('resize', () => { if (innerWidth < 2 || innerHeight < 2) return
 function stepSim(dt: number) {
   if(debugMode&&document.pointerLockElement!==renderer.domElement){player.keys.clear();player.update(0);}else player.update(dt);
   if(!debugMode)game.update(dt);
+  else if(debugFollower)game.updatePocong(dt*debugSpeed);
   anomalies.update(debugMode?dt*debugSpeed:dt);
   updateSpook(dt);
   const tvDx=refs.tvPos.x-player.pos.x,tvDz=refs.tvPos.z-player.pos.z;
@@ -530,6 +544,7 @@ function frame(now: number) {
     const info = renderer.info.render;
     perfEl.textContent = `${quality} | ${fps} FPS (rendered)\n${info.calls} draws | ${info.triangles.toLocaleString()} triangles\n${pbr.status} | ${modelStatus}\n${classic ? 'v0.4 look' : livingEnabled ? (optimized ? (hotfix?(refined?'v0.9.2 refinement':'v0.9.1 comparison'):'v0.9 optimized') : 'v0.8 comparison') : upgrade ? 'v0.7.1 polish' : weather ? 'v0.6 weathered' : 'v0.5 cinematic'} | ${ratioForRender().toFixed(2)}x DPR | ${adaptiveEnabled ? 'adaptive' : 'fixed'}${upgrade ? ` | detail LOD ${detailLOD.visible}/${detailLOD.total}` : ''}`;
     if(debugMode)perfEl.textContent += `\nINSPECTION | ${anomalies.active??'none'} | Kunti ${anomalies.inspectionClassic?'classic':anomalies.kuntiStatus} | ${debugSpeed.toFixed(2)}x`;
+    if(debugMode&&debugFollower){const q=game.follower.position;perfEl.textContent+=`\nPOCONG ${game.follower.state} | gap ${q?Math.abs(projectRoute(player.pos.x,player.pos.z).s-projectRoute(q.x,q.z).s).toFixed(1)+' m':'--'} | opportunity ${game.follower.opportunity?'yes':'no'}`;}
     if (living) perfEl.textContent += `\nliving ${living.stats()} | shadow ${pacing?'paced':'full'}`;
     perfEl.textContent += `\n${frameStats()}\nF #${toggleCount}: ${toggleCount ? toggleFrameMs.toFixed(1) + ' ms peak' : '--'} | warmup ${warmupStatus} ${Math.round(warmupMs)} ms (${Math.round(warmupAssetsMs)} assets / ${Math.round(warmupShaderMs)} shaders) | static ${Math.round(staticWarmupMs)} ms`;
     perfStart = now; rendered = 0;

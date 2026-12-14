@@ -24,7 +24,7 @@ export function inspectionPocong(){
  for(let s=90;s<110;s+=.5){const q=pointAt(s);if(walkable(q.x,q.z))return {x:q.x,y:0,z:q.z,faceX:q.x-q.tx*5,faceZ:q.z-q.tz*5};}
  return null;
 }
-type Controls={initial:AnomalyId|null;classic:boolean;available:boolean;status:string;select:(v:AnomalyId|null)=>void;teleport:()=>void;reset:()=>void;speed:(v:number)=>void;model:(v:boolean)=>void;flash:()=>void;lock:()=>void;locked:()=>boolean};
+type Controls={initial:AnomalyId|null;classic:boolean;available:boolean;status:string;select:(v:AnomalyId|null)=>void;teleport:()=>void;reset:()=>void;follow:()=>void;speed:(v:number)=>void;model:(v:boolean)=>void;flash:()=>void;lock:()=>void;locked:()=>boolean};
 export function createInspectionPanel(c:Controls){
  const panel=document.createElement('aside');panel.id='anomalyDebugPanel';panel.setAttribute('aria-label','Anomaly Inspection Mode');
  panel.style.cssText='position:fixed;right:12px;top:12px;z-index:9;width:min(285px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;box-sizing:border-box;padding:14px;border:1px solid #7c8172;border-radius:8px;background:#121a18ed;color:#e7ecdf;font:13px system-ui,sans-serif;box-shadow:0 8px 24px #0008';
@@ -36,6 +36,8 @@ export function createInspectionPanel(c:Controls){
  const button=(t:string,fn:()=>void)=>{const b=document.createElement('button');b.type='button';b.textContent=t;b.addEventListener('click',fn);panel.appendChild(b);return b};
  select.onchange=()=>{c.select(inspectionSelection(select.value));c.teleport();};
  button('Teleport / lihat anomali',c.teleport);
+ const startFollow=()=>{select.value='pocong';c.follow();};
+ button('Uji Pocong penguntit',startFollow);
  const model=document.createElement('select');for(const [v,t] of [['new','Kunti Phase 1'],['classic','Kunti Classic']]){const o=document.createElement('option');o.value=v;o.textContent=t;model.appendChild(o);}model.value=c.classic||!c.available?'classic':'new';model.disabled=!c.available;model.onchange=()=>c.model(model.value==='classic');label('Model Kunti ('+c.status+')').appendChild(model);
  const range=document.createElement('input');range.type='range';range.min='0';range.max='2';range.step='.25';range.value='1';const speedLabel=label('Kecepatan animasi: 1.00×');speedLabel.appendChild(range);range.oninput=()=>{c.speed(Number(range.value));speedLabel.firstChild!.textContent='Kecepatan animasi: '+Number(range.value).toFixed(2)+'×';};
  button('Pause / play animasi',()=>{range.value=Number(range.value)>0?'0':'1';range.dispatchEvent(new Event('input'));});
@@ -44,5 +46,5 @@ export function createInspectionPanel(c:Controls){
  const exit=document.createElement('a');exit.href='./';exit.textContent='Kembali ke game normal';exit.style.cssText='display:block;margin-top:10px;color:#d4d8c4';panel.appendChild(exit);
  document.body.appendChild(panel);
  const refreshLock=()=>{lockButton.textContent=c.locked()?'ESC untuk mengakses panel':'Kontrol kamera (WASD / mouse)';lockButton.disabled=c.locked();};
- return {refreshLock,toggle(){panel.hidden=!panel.hidden;}};
+ return {refreshLock,startFollow,toggle(){panel.hidden=!panel.hidden;}};
 }

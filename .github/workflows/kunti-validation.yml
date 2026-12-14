@@ -4,6 +4,7 @@ on:
     branches:
       - feature/kunti-living-anomaly-phase1
       - feature/anomaly-inspection-panel
+      - feature/pocong-stalker
 permissions:
   contents: read
 jobs:

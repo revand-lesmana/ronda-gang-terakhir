@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { WorldRefs, Anchor } from './world';
 import { silhouetteTexture } from './textures';
-import { CIRCLES, Circle } from './map';
+import { CIRCLES, Circle, walkable } from './map';
 import { KuntiMotion, KUNTI_IDS, isKunti, pivotName, type KuntiVariant } from './kuntiMotion';
 
 export type AnomalyId = 'tree' | 'fence' | 'pocong' | 'figure' | 'window' | 'chair';
@@ -146,9 +146,18 @@ export class Anomalies {
   activate(id: AnomalyId | null) {
     this.reset();
     this.active = id;
-    if (!id || id === 'pocong') return; // the pocong waits for the look-back
+    if (!id || id === 'pocong') return; // the follower waits for its activation checkpoint
     this.roots[id].visible = true;
     const c = this.colliders[id]; if (c) c.on = true;
+  }
+
+  canPlacePocong(x:number,z:number){return walkable(x,z,this.colliders.pocong);}
+
+  /** Keep visual position and collision together. Call only while the stalker is moving. */
+  movePocong(x:number,z:number,faceX:number,faceZ:number){
+    if(!this.pocongSpawned||this.active!=='pocong')return;
+    const p=this.roots.pocong;p.position.set(x,0,z);p.rotation.y=Math.atan2(faceX-x,faceZ-z);
+    this.colliders.pocong!.x=x;this.colliders.pocong!.z=z;
   }
 
   spawnPocong(x: number, z: number, faceX: number, faceZ: number) {

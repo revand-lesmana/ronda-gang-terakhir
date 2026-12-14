@@ -114,7 +114,7 @@ export function regionOf(px: number, pz: number): Region {
   return s + 0.01 < r ? 'spur' : 'route';
 }
 
-export function walkable(px: number, pz: number): boolean {
+export function walkable(px: number, pz: number, ignore?: Circle): boolean {
   const lim = ROAD_HALF - PLAYER_R;
   let ok = inPlaza(px, pz, -PLAYER_R);
   if (!ok) ok = projectRoute(px, pz).dist < lim;
@@ -127,7 +127,7 @@ export function walkable(px: number, pz: number): boolean {
     }
   }
   if (!ok) return false;
-  for (const c of CIRCLES) if (c.on !== false && Math.hypot(px - c.x, pz - c.z) < c.r + PLAYER_R) return false;
+  for (const c of CIRCLES) if (c !== ignore && c.on !== false && Math.hypot(px - c.x, pz - c.z) < c.r + PLAYER_R) return false;
   for (const q of RECTS) if (px > q.minX - PLAYER_R && px < q.maxX + PLAYER_R && pz > q.minZ - PLAYER_R && pz < q.maxZ + PLAYER_R) return false;
   return true;
 }
